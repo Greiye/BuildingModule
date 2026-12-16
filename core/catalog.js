@@ -1,0 +1,107 @@
+// Build catalog (pure data): 0.5 m cells + edge walls (Sims/Enshrouded), Valheim-style pieces,
+// materials with Valheim support stats, stamps and decorations. Swap or extend via BuildWorld options.
+
+export const CELL = 0.5;
+
+// Support values are per 0.5 m hop; longer hops (pieces) scale by distance / CELL, so a 2 m piece hop
+// reproduces Valheim's per-piece losses. Values are per 0.5 m hop (Valheim's per-2 m-piece losses ÷ 4, so spans match).
+// price = cost per cell; look = texture style for renderers.
+export const MATERIALS = {
+  wood:    { name: 'Wood',       maxSupport: 100,  minSupport: 10,  vLoss: 0.03125, hLoss: 0.05,   hp: 100, price: 4,  color: '#a87a46', look: 'planks' },
+  core:    { name: 'Core wood',  maxSupport: 140,  minSupport: 10,  vLoss: 0.025,   hLoss: 0.04,   hp: 180, price: 7,  color: '#6f4a2c', look: 'planks' },
+  stone:   { name: 'Stone',      maxSupport: 1000, minSupport: 100, vLoss: 0.03125, hLoss: 0.25,   hp: 300, price: 6,  color: '#9a9c95', look: 'blocks' },
+  brick:   { name: 'Clay brick', maxSupport: 600,  minSupport: 60,  vLoss: 0.03,    hLoss: 0.2,    hp: 220, price: 5,  color: '#a85a3f', look: 'brick' },
+  plaster: { name: 'Plaster',    maxSupport: 300,  minSupport: 30,  vLoss: 0.04,    hLoss: 0.2,    hp: 120, price: 3,  color: '#e4dccb', look: 'plain' },
+  thatch:  { name: 'Thatch',     maxSupport: 60,   minSupport: 6,   vLoss: 0.05,    hLoss: 0.07,   hp: 60,  price: 2,  color: '#c9a75a', look: 'straw' },
+  marble:  { name: 'Marble',     maxSupport: 1200, minSupport: 120, vLoss: 0.03,    hLoss: 0.3,    hp: 400, price: 12, color: '#e8eaec', look: 'marble' },
+  iron:    { name: 'Iron',       maxSupport: 1500, minSupport: 20,  vLoss: 0.0175,  hLoss: 0.0175, hp: 500, price: 15, color: '#5d636b', look: 'metal' },
+};
+
+// Stamps in cells [x, y, z]. Optional fn(x,y,z,size) filters cells (stairs, roofs).
+export const STAMPS = {
+  b05:    { name: 'Block 0.5', size: [1, 1, 1] },
+  b1:     { name: 'Block 1',   size: [2, 2, 2] },
+  b2:     { name: 'Block 2',   size: [4, 4, 4] },
+  slab:   { name: 'Floor 2×2', size: [4, 1, 4] },
+  wall:   { name: 'Wall 2×3',  size: [4, 6, 1] },
+  pillar: { name: 'Pillar 3m', size: [1, 6, 1] },
+  beam:   { name: 'Beam 2m',   size: [4, 1, 1] },
+  stairs: { name: 'Stairs',    size: [4, 4, 4], fn: (x, y, z) => y <= z },
+  roof:   { name: 'Roof slope', size: [4, 4, 4], fn: (x, y, z) => y === z || y === z - 1 },
+  door:   { name: 'Door 1×2',  size: [2, 4, 1] },
+  window: { name: 'Window 1×1', size: [2, 2, 1] },
+};
+
+// rule: floor | wall | ceiling | surface. fp = footprint in cells [w, d]. h, surface in metres.
+export const DECOR = {
+  table:      { name: 'Table',       rule: 'floor',   fp: [2, 2], h: 0.78, surface: 0.78, price: 40 },
+  chair:      { name: 'Chair',       rule: 'floor',   fp: [1, 1], h: 0.95, price: 20 },
+  bed:        { name: 'Bed',         rule: 'floor',   fp: [2, 4], h: 0.6,  price: 90 },
+  chest:      { name: 'Chest',       rule: 'floor',   fp: [2, 1], h: 0.5,  surface: 0.5, price: 35 },
+  barrel:     { name: 'Barrel',      rule: 'floor',   fp: [1, 1], h: 0.9,  surface: 0.9, price: 15 },
+  bookshelf:  { name: 'Bookshelf',   rule: 'floor',   fp: [2, 1], h: 1.9,  price: 60 },
+  rug:        { name: 'Rug',         rule: 'floor',   fp: [4, 3], h: 0.02, flat: true, price: 30 },
+  hearth:     { name: 'Hearth',      rule: 'floor',   fp: [2, 2], h: 1.0,  price: 80, glow: '#ff8a2a' },
+  workbench:  { name: 'Workbench',   rule: 'floor',   fp: [3, 2], h: 0.9,  surface: 0.9, price: 50 },
+  fern:       { name: 'Potted fern', rule: 'floor',   fp: [1, 1], h: 0.9,  price: 15 },
+  torch:      { name: 'Torch',       rule: 'wall',    h: 0.5, price: 5, glow: '#ffb35c' },
+  banner:     { name: 'Banner',      rule: 'wall',    h: 1.4, price: 25 },
+  painting:   { name: 'Painting',    rule: 'wall',    h: 0.6, price: 45 },
+  wallshelf:  { name: 'Wall shelf',  rule: 'wall',    h: 0.1, surface: 0.04, price: 20 },
+  lantern:    { name: 'Lantern',     rule: 'ceiling', h: 0.55, price: 20, glow: '#ffd27a' },
+  chandelier: { name: 'Chandelier',  rule: 'ceiling', h: 0.7,  price: 70, glow: '#ffd27a' },
+  candle:     { name: 'Candle',      rule: 'surface', r: 0.05, h: 0.2,  price: 3, glow: '#ffcf6b' },
+  mug:        { name: 'Mug',         rule: 'surface', r: 0.06, h: 0.12, price: 2 },
+  books:      { name: 'Books',       rule: 'surface', r: 0.13, h: 0.15, price: 6 },
+  pot:        { name: 'Small plant', rule: 'surface', r: 0.1,  h: 0.3,  price: 5 },
+};
+
+// ---------------- Valheim-style pieces ----------------
+// Local space: origin = collider centre, +Y up, +Z forward. snaps = local snap points; anchor lands on the
+// cursor before snapping. cost = price multiplier vs one cell.
+export const T = 0.2; // piece board thickness
+
+const grid = (xs, ys, zs) => xs.flatMap(x => ys.flatMap(y => zs.map(z => [x, y, z])));
+
+const floor = (name, w, d, cost) => ({
+  name, kind: 'floor', cost, size: [w, T, d], anchor: [0, -T / 2, 0],
+  snaps: grid([-w / 2, 0, w / 2], [T / 2], [-d / 2, 0, d / 2]).filter(([x, , z]) => x || z),
+});
+
+const wall = (name, w, h, cost) => ({
+  name, kind: 'wall', cost, size: [w, h, T], anchor: [0, -h / 2, 0],
+  snaps: grid([-w / 2, 0, w / 2], [-h / 2, h / 2], [0]),
+});
+
+const beam = (name, l, cost) => ({
+  name, kind: 'beam', cost, size: [l, T, T], anchor: [0, -T / 2, 0],
+  snaps: grid(l >= 2 ? [-l / 2, 0, l / 2] : [-l / 2, l / 2], [0], [0]),
+});
+
+const pole = (name, l, cost) => ({
+  name, kind: 'pole', cost, size: [T, l, T], anchor: [0, -l / 2, 0],
+  snaps: grid([0], l >= 2 ? [-l / 2, 0, l / 2] : [-l / 2, l / 2], [0]),
+});
+
+// Sloped panel rising along +Z: bottom edge at z=-run/2, top edge at z=+run/2.
+const slope = (name, kind, run, rise, cost) => ({
+  name, kind, cost, run, rise,
+  size: [2, T, Math.hypot(run, rise)], pitch: -Math.atan2(rise, run), anchor: [0, -rise / 2, -run / 2],
+  snaps: [...grid([-1, 0, 1], [-rise / 2], [-run / 2]), ...grid([-1, 0, 1], [rise / 2], [run / 2])],
+});
+
+export const PIECES = {
+  floor: floor('Floor 2×2', 2, 2, 2),
+  floorS: floor('Floor 1×1', 1, 1, 1),
+  wall: wall('Wall 2×2', 2, 2, 2),
+  halfWall: wall('Half wall', 2, 1, 1),
+  beam: beam('Beam 2m', 2, 1),
+  pole: pole('Pole 2m', 2, 1),
+  poleS: pole('Pole 1m', 1, 1),
+  roof26: slope('Roof 26°', 'roof', 2, 1, 2),
+  roof45: slope('Roof 45°', 'roof', 2, 2, 2),
+  stairs: slope('Stairs', 'stairs', 2, 2, 2),
+};
+
+
+export function pieceCost(def, mat) { return Math.ceil(def.cost * 2 * mat.price); }
