@@ -17,6 +17,7 @@ Pieces, blocks and walls support each other: a Valheim beam can rest on a stone 
 core/            engine-agnostic ES modules (Node, browser, workers)
   BuildWorld.js  the world: cells, edge walls, pieces, terrain, decor, physics, undo, raycast, save/load
   Terrain.js     editable heightfield + brushes
+  BuildingFile.js export a structure as an Iron Sparrow building file
   PawnBuilder.js worker AI: walks to each job and builds in support order
   PlayerController.js first-person walker (uses world.collidesBox)
   catalog.js     MATERIALS, STAMPS, DECOR, PIECES (pure data)
@@ -25,7 +26,7 @@ adapters/three/  ThreeBuildAdapter (everything visual), ThreePawn (GLB humanoid,
 assets/          soldier.gltf.json (glTF with embedded textures; source FBX + PNGs in assets/source)
 demo/seed.js     starter world
 index.html       sandbox
-tests/           node --test (16 tests)
+tests/           node --test (24 tests)
 ```
 
 ## Snap modes (pieces)
@@ -52,6 +53,22 @@ plan.game; // { rooms, doors, entrance, spawns, loot, objective, cover, nav }
 ```
 
 Themes: `tenement`, `outpost`, `nest`. The same seed always gives the same building. Every room is checked reachable on the nav grid, and the planner rerolls if one is not. The sandbox has an Interior tool (key `=`).
+
+## Export a building (Iron Sparrow building files)
+
+The sandbox's **Export building** button (under the stats) writes a `.building.json` file that Iron Sparrow's grid wards place at random in generated districts. Drop the file into Iron Sparrow's `src/world/buildings/` folder.
+
+- **Whole world** exports every block, wall and piece (terrain is left out). **Pick a building** exports only the structure you click: everything joined to it through the support graph, plus the decor that stands on it and the markers inside it. The picked footprint shows as a yellow outline.
+- **Door side** is the side that faces the street. Auto takes it from a generated interior's entrance marker, else north (−z).
+- **Districts** limit where it may stand (none ticked: anywhere). **Pick weight** is its relative chance in the pool.
+- The panel shows the size the game will read: 4 m tiles, storeys (3 m) and metres. The game centres the footprint and puts its lowest point on the ground, so build anywhere.
+
+```js
+import { connectedStructure, toBuildingFile, buildingFileName } from './core/BuildingFile.js';
+const file = toBuildingFile(world, { name: 'Gatehouse', districts: ['market'], front: '-z', keys: connectedStructure(world, someKey) });
+```
+
+Format: `{ format: "iron-sparrow-building", version: 1, name, districts?, front, weight, world: <build-world v3 save without terrain> }`.
 
 ## Drop into a game (e.g. Iron Sparrow)
 

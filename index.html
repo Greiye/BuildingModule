@@ -45,6 +45,17 @@ kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line)
 #light .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end}
 #light .presets{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}#light .presets button{min-height:34px;padding:0 4px;justify-content:center}
 #light .chk{display:flex;gap:6px;align-items:center;cursor:pointer;color:var(--ink)}#light .chks{display:grid;gap:4px}
+#export{right:max(16px,env(safe-area-inset-right,0px));top:calc(env(safe-area-inset-top,0px) + 190px);width:290px;max-height:calc(100vh - 420px);overflow:auto;display:grid;gap:8px;font-size:13px;color:var(--dim)}
+#export[hidden]{display:none}
+#export .lh{display:flex;justify-content:space-between;align-items:center;color:var(--ink)}#export .lh button{min-height:32px}
+#export label{display:grid;gap:2px}#export label output{float:right;color:var(--ink);font-variant-numeric:tabular-nums}
+#export input:not([type]),#export select{font:inherit;font-size:16px;color:var(--ink);background:#1b2220;border:1px solid var(--line);border-radius:6px;min-height:36px;padding:0 6px}
+#export input[type=range]{width:100%;accent-color:var(--rune);height:24px}
+#export .two-b{display:grid;grid-template-columns:1fr 1fr;gap:4px}#export .two-b button{justify-content:center;min-height:36px;padding:0 4px}
+#export .ex-sum{color:var(--ink);font-variant-numeric:tabular-nums}#export .ex-sum b{font-weight:600}
+#export .chks{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:2px}#export .chk{display:flex;gap:6px;align-items:center;cursor:pointer;color:var(--ink)}
+#export .dim{color:var(--dim)}#export #ex-go{justify-content:center;border-color:var(--rune)}
+@media(max-width:700px){#export{left:16px;right:16px;width:auto;top:calc(env(safe-area-inset-top,0px) + 150px);max-height:calc(100vh - 380px)}}
 @media(max-width:700px){#light{left:16px;right:16px;width:auto;top:calc(env(safe-area-inset-top,0px) + 150px);max-height:calc(100vh - 380px)}}
 @media(max-width:700px){.keys{display:none}h1{font-size:16px;margin:0}#stats{font-size:12px}#status{font-size:13px}}
 #xhair{position:fixed;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;z-index:3;pointer-events:none}
@@ -69,6 +80,7 @@ kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line)
 <div class="hud card" id="toast"></div>
 <div id="xhair" hidden></div>
 <div class="hud" id="fptouch" hidden><div id="pad"><i></i></div><button id="jumpBtn" aria-label="Jump">Jump</button></div>
+<div class="hud card" id="export" hidden></div>
 <div class="hud card" id="light" hidden>
   <div class="lh"><b>Lighting test</b><span id="lt-clock"></span></div>
   <label>Time of day<input type="range" id="lt-time" min="0" max="24" step="0.05"></label>
