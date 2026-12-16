@@ -7,6 +7,7 @@ import { ThreePawn } from '../adapters/three/ThreePawn.js';
 import { buildSeed } from '../demo/seed.js';
 import { DayNight } from '../adapters/three/DayNight.js';
 import { planInterior, buildInterior, THEMES } from '../core/InteriorGen.js';
+import { connectedStructure, boundsOf, toBuildingFile, buildingFileName, measureSave, guessFront, extractStructure, DISTRICTS } from '../core/BuildingFile.js';
 import soldier from '../assets/soldier.gltf.json';
 {
 const THREE = window.THREE, $ = id => document.getElementById(id);
@@ -73,8 +74,9 @@ const btn = (id, label, on, extra = '') => `<button id="${id}" aria-pressed="${!
 function renderStats() {
   const s = world.stats();
   const bom = Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => `<span><span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)} <b>${n}</b></span>`).join('');
-  $('stats').innerHTML = `<div>Blocks <b>${s.cells}</b> · Walls <b>${s.walls}</b> · Pieces <b>${s.pieces}</b> · Decor <b>${s.decor}</b> · Cost <b>${s.cost.toLocaleString()}</b></div><div class="bom">${bom}</div><div class="legend"><em></em>grounded <i></i> support</div><div class="row"><button id="save">Save</button><button id="load">Load</button><button id="reset">Reset</button></div>`;
+  $('stats').innerHTML = `<div>Blocks <b>${s.cells}</b> · Walls <b>${s.walls}</b> · Pieces <b>${s.pieces}</b> · Decor <b>${s.decor}</b> · Cost <b>${s.cost.toLocaleString()}</b></div><div class="bom">${bom}</div><div class="legend"><em></em>grounded <i></i> support</div><div class="row"><button id="save">Save</button><button id="load">Load</button><button id="reset">Reset</button><button id="exportBtn" aria-pressed="${EX.open}">Export building</button></div>`;
   $('save').onclick = save; $('load').onclick = load; $('reset').onclick = resetClick;
+  $('exportBtn').onclick = () => openExport(!EX.open);
 }
 function renderUI() {
   const cutL = { up: 'Walls up', cut: 'Cutaway', down: 'Walls down' }[S.cut];
@@ -173,6 +175,7 @@ world.on('change', e => {
 // ---------- lighting panel ----------
 const LT = ['sun', 'ambient', 'exposure', 'lampPower', 'fog'];
 function renderLight() {
+  if (S.light && EX.open) { EX.open = false; EX.pick = false; view.footprintAt(null); $('export').hidden = true; renderStats(); }
   const o = rig.o; $('light').hidden = !S.light;
   $('lt-time').value = o.time; $('lt-cycle').checked = o.cycle; $('lt-speed').value = o.minutesPerDay;
   for (const k of LT) { $('lt-' + k).value = o[k]; $('lo-' + k).textContent = (+o[k]).toFixed(2); }
@@ -189,6 +192,71 @@ $('lt-shadowSize').onchange = e => rig.set({ shadowSize: +e.target.value });
 $('lt-filmic').onchange = e => rig.set({ filmic: e.target.checked });
 $('lt-stars').onchange = e => rig.set({ stars: e.target.checked });
 document.querySelectorAll('#light .presets button').forEach(b => b.onclick = () => { rig.set({ time: +b.dataset.t, cycle: false }); renderLight(); });
+
+// ---------- export a building file (for Iron Sparrow's grid wards) ----------
+const EX = { open: false, pick: false, keys: null, name: 'My building', front: 'auto', districts: new Set(), weight: 1 };
+const FRONT_LABEL = { auto: 'Auto (entrance marker, else north)', '-z': 'North (−z)', '+z': 'South (+z)', '-x': 'West (−x)', '+x': 'East (+x)' };
+const exKeys = () => (EX.keys && EX.keys.size ? EX.keys : null);
+function exFront() {
+  if (EX.front !== 'auto') return EX.front;
+  return guessFront(extractStructure(world, exKeys())) || '-z';
+}
+function exHighlight() {
+  const b = EX.open ? boundsOf(world, exKeys()) : null;
+  view.footprintAt(b && { x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1, y: b.y0 }, EX.keys ? '#ffd166' : '#5fe0cc');
+}
+function openExport(on) {
+  EX.open = on; EX.pick = false; lastKey = '';
+  if (on && S.light) { S.light = false; renderLight(); renderUI(); }
+  renderExport(); renderStats(); exHighlight();
+}
+function renderExport() {
+  const el = $('export'); el.hidden = !EX.open;
+  if (!EX.open) return;
+  el.innerHTML = `<div class="lh"><b>Export building</b><button id="ex-x" aria-label="Close export">✕</button></div>
+  <div class="presets two-b">${btn('ex-all', 'Whole world', !EX.keys && !EX.pick)}${btn('ex-pick', EX.pick ? 'Click a building…' : 'Pick a building', EX.pick || !!EX.keys)}</div>
+  <div class="ex-sum" id="ex-sum"></div>
+  <label>Name<input id="ex-name" value="${esc(EX.name)}" maxlength="60" autocomplete="off"></label>
+  <label>Door side (faces the street)<select id="ex-front">${Object.entries(FRONT_LABEL).map(([v, l]) => `<option value="${v}"${EX.front === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+  <div><div>Districts <span class="dim">(none ticked: anywhere)</span></div><div class="chks ex-d">${DISTRICTS.map(d => `<label class="chk"><input type="checkbox" data-d="${d}"${EX.districts.has(d) ? ' checked' : ''}> ${d[0].toUpperCase() + d.slice(1)}</label>`).join('')}</div></div>
+  <label>Pick weight <output>${EX.weight}</output><input type="range" id="ex-weight" min="0.25" max="4" step="0.25" value="${EX.weight}"></label>
+  <button id="ex-go">Download ${esc(buildingFileName(EX.name))}</button>`;
+  $('ex-x').onclick = () => openExport(false);
+  $('ex-all').onclick = () => { EX.keys = null; EX.pick = false; lastKey = ''; renderExport(); exHighlight(); };
+  $('ex-pick').onclick = () => { EX.pick = true; lastKey = ''; renderExport(); status('Click a block, wall or piece of the building to export'); };
+  $('ex-name').oninput = e => { EX.name = e.target.value; $('ex-go').textContent = 'Download ' + buildingFileName(EX.name); };
+  $('ex-front').onchange = e => { EX.front = e.target.value; renderExport(); };
+  el.querySelectorAll('.ex-d input').forEach(c => c.onchange = () => { c.checked ? EX.districts.add(c.dataset.d) : EX.districts.delete(c.dataset.d); });
+  $('ex-weight').oninput = e => { EX.weight = +e.target.value; e.target.previousSibling.textContent = EX.weight; };
+  $('ex-go').onclick = downloadBuilding;
+  exSummary();
+}
+/** Counts and the size the game will read; cheap enough to refresh on every world change. */
+function exSummary() {
+  const el = $('ex-sum'); if (!el) return;
+  const keys = exKeys(), m = measureSave(world, keys, exFront());
+  const counts = keys ? [...keys].reduce((a, k) => (typeof k === 'string' ? a.p++ : k < 0 ? a.w++ : a.c++, a), { c: 0, w: 0, p: 0 }) : { c: world.cells.size, w: world.walls.size, p: world.pieces.size };
+  const size = m ? `${m.tw}×${m.td} tiles · ${m.floors} floor${m.floors > 1 ? 's' : ''} · ${m.w.toFixed(1)}×${m.d.toFixed(1)}×${m.h.toFixed(1)} m` : 'Nothing to export yet';
+  el.innerHTML = `${keys ? 'Picked' : 'Everything'}: <b>${counts.c}</b> blocks · <b>${counts.w}</b> walls · <b>${counts.p}</b> pieces<br>${esc(size)}`;
+  $('ex-go').disabled = !m;
+}
+function exportPickAt(h) {
+  if (!h || h.ground || h.decorId != null) return toast('Click a block, wall or piece', true);
+  const keys = connectedStructure(world, keyOf(h.piece || h.edge || h.cell));
+  if (!keys.size) return toast('Nothing there to export', true);
+  EX.keys = keys; EX.pick = false; lastKey = '';
+  renderExport(); exHighlight(); toast(`Picked ${keys.size} parts`);
+}
+function downloadBuilding() {
+  let file;
+  try { file = toBuildingFile(world, { name: EX.name, districts: [...EX.districts], front: EX.front === 'auto' ? null : EX.front, weight: EX.weight, keys: exKeys() }); }
+  catch (err) { return toast(err.message, true); }
+  const name = buildingFileName(file.name), url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('Exported ' + name);
+}
+world.on('change', () => { if (EX.keys) for (const k of EX.keys) if (!world.has(k)) EX.keys.delete(k); if (EX.open) { exSummary(); exHighlight(); } });
 
 // ---------- persistence ----------
 const KEY = 'hybrid-build-save';
@@ -294,7 +362,9 @@ function preview(x, y) {
   const fine = h && (h.decorId != null || S.tool === 'piece' || S.tool === 'terrain');
   const key = [S.tool, S.mat, S.stamp, S.decor, S.piece, S.snap, S.corner, S.yaw, S.r, S.h, S.paint, S.thin, S.terr.op, S.terr.size, mods.shift, mods.ctrl, drag && drag.end?.join(), h && (h.decorId ?? (h.key ?? '') + h.cell.join() + h.normal.join()), fine && h.point && [h.point.x.toFixed(2), h.point.y.toFixed(2), h.point.z.toFixed(2)].join()].join('|');
   if (key === lastKey) return lastPrev;
-  lastKey = key; view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.cursorAt(null); view.brushAt(null);
+  lastKey = key;
+  if (EX.pick) { view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.cursorAt(null); view.brushAt(null); status(h && !h.ground && h.decorId == null ? 'Click to pick this building for export' : 'Point at a block, wall or piece of the building', !(h && !h.ground)); return lastPrev = { h }; }
+  view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.cursorAt(null); view.brushAt(null);
   const P = { h };
   const tl = S.tool, mat = world.mats[S.mat];
   if (tl === 'terrain') {
@@ -387,6 +457,7 @@ function generateAt(site) {
   S.gen.seed = (Math.random() * 1e6) | 0;
 }
 function commit(x, y) {
+  if (EX.pick) { exportPickAt(pick(x, y)); return; }
   lastKey = ''; const P = preview(x, y), h = P.h, tl = S.tool;
   if (tl === 'interior') { if (P.site) generateAt(P.site); else toast('Site is not clear', true); renderUI(); lastKey = ''; preview(x, y); return; }
   if (tl === 'decor') { if (P.pv?.valid) (S.pawn ? pawn.enqueueDecor(P.pv, world.decorDefs[S.decor].name) : world.placeDecor(P.pv)); else if (P.pv) toast(P.pv.reason, true); }
@@ -524,7 +595,8 @@ canvas.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && 
 $('jumpBtn').addEventListener('pointerdown', e => { e.preventDefault(); fp.jump = true; setTimeout(() => fp.jump = false, 120); });
 canvas.addEventListener('wheel', e => { e.preventDefault(); if (S.fp) return; cam.dist = Math.min(80, Math.max(4, cam.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
 addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT') return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'Escape' && EX.pick) { EX.pick = false; lastKey = ''; renderExport(); return; }
   const k = e.key.toLowerCase(); mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; lastKey = '';
   if (mods.ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mods.ctrl && k === 'y') { e.preventDefault(); redo(); return; }
