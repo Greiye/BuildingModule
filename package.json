@@ -1,6 +1,6 @@
 {
   "name": "building-module",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "One engine-agnostic building core: Sims edge walls + decorations, Enshrouded blocks + materials, Valheim pieces + structural integrity, terrain landscaping, and a pawn builder. three.js adapters included.",
   "type": "module",
   "main": "core/BuildWorld.js",
@@ -9,11 +9,16 @@
     "./pawn": "./core/PawnBuilder.js",
     "./three": "./adapters/three/ThreeBuildAdapter.js",
     "./three/pawn": "./adapters/three/ThreePawn.js",
-    "./three/daynight": "./adapters/three/DayNight.js"
+    "./three/daynight": "./adapters/three/DayNight.js",
+    "./interior": "./core/InteriorGen.js"
   },
   "scripts": {
     "test": "node --test tests/*.test.mjs",
+    "build": "esbuild src/main.js --bundle --format=iife --target=es2020 --loader:.json=json --outfile=dist/app.js",
     "serve": "python3 -m http.server 8080"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "esbuild": "0.24.2"
+  }
 }

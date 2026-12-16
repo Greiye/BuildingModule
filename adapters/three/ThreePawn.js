@@ -6,7 +6,7 @@
 const AX = { x: [1, 0, 0], z: [0, 0, 1] };
 
 export class ThreePawn {
-  constructor({ THREE, scene, url, height = 1.8 }) {
+  constructor({ THREE, scene, url, gltf, height = 1.8 }) {
     this.T = THREE; this.scene = scene; this.height = height;
     this.group = new THREE.Group(); this.group.visible = false; scene.add(this.group);
     this.bones = {}; this.rest = new Map(); this.loaded = false;
@@ -16,7 +16,9 @@ export class ThreePawn {
     this.beam.visible = false; this.beam.frustumCulled = false; scene.add(this.beam);
     this.spark = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshBasicMaterial({ color: '#b9fff6' }));
     this.spark.visible = false; scene.add(this.spark);
-    if (url && THREE.GLTFLoader) new THREE.GLTFLoader().load(url, g => this._setModel(g.scene), undefined, () => this._fallback());
+    // gltf: an already-parsed glTF JSON object (works from file://); url: fetch it (needs http)
+    if (gltf && THREE.GLTFLoader) new THREE.GLTFLoader().parse(JSON.stringify(gltf), '', g => this._setModel(g.scene), () => this._fallback());
+    else if (url && THREE.GLTFLoader) new THREE.GLTFLoader().load(url, g => this._setModel(g.scene), undefined, () => this._fallback());
     else this._fallback();
   }
   _setModel(model) {

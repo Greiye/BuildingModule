@@ -76,7 +76,12 @@ world.damage([x, y, z] /* or an edge [x,y,z,axis] or piece key 'p12' */, 60);
 Physics: support flows from terrain-grounded nodes; each hop costs `lerp(hLoss, vLoss, |dir.y|) × max(1, distance / 0.5 m) × maxSupport`. Losses are per 0.5 m, so a 2 m Valheim piece hop costs exactly Valheim's per-piece loss (wood: 4 beams off a pole; stone: ~1.5 m overhang, can't sit on wood).
 
 ## Run
+Open `index.html` directly (double-click works) or host the folder on GitHub Pages. It loads the prebuilt bundle `dist/app.js`, which includes the soldier model.
+
 ```
+npm install       # esbuild, for rebuilding only
+npm run build     # src/main.js + core + adapters -> dist/app.js (rerun after editing any source)
 npm test          # Node 18+
 npm run serve     # http://localhost:8080
 ```
+Games import the ES modules in `core/` and `adapters/` directly; the bundle is only for the sandbox page.

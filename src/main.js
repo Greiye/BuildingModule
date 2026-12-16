@@ -1,0 +1,594 @@
+/* Sandbox entry. Bundled to dist/app.js (npm run build) so index.html also works when opened as a file. */
+import { BuildWorld, CELL, K, keyOf, supportColor, LAYERS } from '../core/BuildWorld.js';
+import { PawnBuilder } from '../core/PawnBuilder.js';
+import { PlayerController } from '../core/PlayerController.js';
+import { ThreeBuildAdapter } from '../adapters/three/ThreeBuildAdapter.js';
+import { ThreePawn } from '../adapters/three/ThreePawn.js';
+import { buildSeed } from '../demo/seed.js';
+import { DayNight } from '../adapters/three/DayNight.js';
+import { planInterior, buildInterior, THEMES } from '../core/InteriorGen.js';
+import soldier from '../assets/soldier.gltf.json';
+{
+const THREE = window.THREE, $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- scene ----------
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene(), sky = new THREE.Color('#a9c2c9');
+scene.background = sky; scene.fog = new THREE.Fog(sky, 40, 130);
+const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 400);
+const hemi = new THREE.HemisphereLight('#dfeaf0', '#3b4a26', 0.62); scene.add(hemi);
+const sun = new THREE.DirectionalLight('#ffe9c8', 0.95);
+sun.position.set(14, 26, 18); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 90 }); sun.shadow.bias = -0.0006;
+scene.add(sun, sun.target);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: '#4d6a2c', roughness: 1 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -0.03; ground.receiveShadow = true; scene.add(ground);
+const trees = [];
+let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const leaf = [new THREE.MeshStandardMaterial({ color: '#2d4a2b', roughness: 1 }), new THREE.MeshStandardMaterial({ color: '#3a5a30', roughness: 1 })], trunkM = new THREE.MeshStandardMaterial({ color: '#4a3424' });
+for (let i = 0; i < 80; i++) {
+  const a = rnd() * 6.283, r = 26 + rnd() * 80, s = 0.8 + rnd(), t = new THREE.Group();
+  const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.15 * s, 0.25 * s, 2 * s, 6), trunkM); tr.position.y = s; t.add(tr);
+  for (let k = 0; k < 3; k++) { const c = new THREE.Mesh(new THREE.ConeGeometry((2.2 - k * 0.55) * s, 2.6 * s, 7), leaf[k % 2]); c.position.y = (2.2 + k * 1.5) * s; c.castShadow = true; t.add(c); }
+  t.userData.xz = [6 + Math.cos(a) * r, 2.5 + Math.sin(a) * r]; trees.push(t); scene.add(t);
+}
+
+// ---------- module: one world, one adapter ----------
+const world = new BuildWorld();
+const view = new ThreeBuildAdapter({ THREE, scene, world });
+const pawn = new PawnBuilder(world, { start: { x: 3.2, y: 0, z: 6.5 } });
+const pawnView = new ThreePawn({ THREE, scene, gltf: soldier });
+const placeTrees = () => trees.forEach(t => t.position.set(t.userData.xz[0], world.terrain.heightAt(...t.userData.xz) - 0.1, t.userData.xz[1]));
+const MATS = Object.keys(world.mats), STAMPS = Object.keys(world.stamps), DECOR = Object.keys(world.decorDefs), PIECES = Object.keys(world.pieceDefs);
+const PAINT = ['#2f8f86', '#4f7a3a', '#8e3b3b', '#c9a14a', '#3c5a8f', '#e9e4d6', '#2b2b2e', '#b56a8a'];
+const TOOLS = [['wall', 'Wall'], ['room', 'Room'], ['block', 'Block'], ['piece', 'Piece'], ['carve', 'Carve'], ['replace', 'Replace'], ['paint', 'Paint'], ['decor', 'Decorate'], ['terrain', 'Terrain'], ['strike', 'Strike'], ['repair', 'Repair'], ['interior', 'Interior']];
+const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='];
+const TERR = [['raise', 'Raise'], ['lower', 'Lower'], ['flatten', 'Flatten'], ['smooth', 'Smooth'], ['paint', 'Paint ground']];
+const S = { tool: 'room', mat: 'plaster', stamp: 'b1', decor: 'table', piece: 'floor', yaw: 0, paint: PAINT[0], h: 6, r: 0, cut: 'up', thin: true, light: innerWidth > 900,
+  terr: { op: 'raise', layer: 1, size: 3, strength: 0.5 }, pawn: false, pawnSpeed: 1, fp: false, snap: 'auto', corner: 0,
+  gen: { theme: 'tenement', size: [16, 12], floors: 1, seed: (Math.random() * 1e6) | 0, markers: true } };
+const GEN_SIZES = [[12, 10], [16, 12], [20, 16]];
+const SNAPS = [['auto', 'Auto snap'], ['point', 'Ghost corner'], ['grid', 'Grid'], ['free', 'Free']];
+const player = new PlayerController(world, { pos: { x: 3, y: 0, z: 7 } });
+const fp = { yaw: 0, pitch: -0.1, joy: { x: 0, y: 0 }, jump: false, swing: 0, lockFailed: false, reach: 8 };
+// first-person view model: hammer at the bottom right of the screen
+scene.add(camera);
+const held = new THREE.Group();
+{ const wood = new THREE.MeshStandardMaterial({ color: '#6b4a2e' }), iron = new THREE.MeshStandardMaterial({ color: '#4a4f57', metalness: 0.4, roughness: 0.5 });
+  const sh = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.36, 0.03), wood); held.add(sh);
+  const hd = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.06, 0.06), iron); hd.position.y = 0.17; held.add(hd);
+  held.position.set(0.36, -0.34, -0.75); held.rotation.set(0.35, 0.2, -0.35); held.scale.setScalar(0.85); held.visible = false; camera.add(held); }
+const rig = new DayNight({ THREE, scene, renderer, sun, hemi });
+const cam = { t: new THREE.Vector3(6, 1.2, 3), yaw: 0.62, pitch: 0.55, dist: 21 };
+
+// ---------- UI ----------
+let toastT;
+const toast = (m, bad) => { const t = $('toast'); t.textContent = m; t.style.color = bad ? 'var(--bad)' : ''; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 1300); };
+const status = (m, bad) => { const s = $('status'); s.textContent = m; s.classList.toggle('bad', !!bad); };
+const btn = (id, label, on, extra = '') => `<button id="${id}" aria-pressed="${!!on}">${extra}${esc(label)}</button>`;
+function renderStats() {
+  const s = world.stats();
+  const bom = Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => `<span><span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)} <b>${n}</b></span>`).join('');
+  $('stats').innerHTML = `<div>Blocks <b>${s.cells}</b> · Walls <b>${s.walls}</b> · Pieces <b>${s.pieces}</b> · Decor <b>${s.decor}</b> · Cost <b>${s.cost.toLocaleString()}</b></div><div class="bom">${bom}</div><div class="legend"><em></em>grounded <i></i> support</div><div class="row"><button id="save">Save</button><button id="load">Load</button><button id="reset">Reset</button></div>`;
+  $('save').onclick = save; $('load').onclick = load; $('reset').onclick = resetClick;
+}
+function renderUI() {
+  const cutL = { up: 'Walls up', cut: 'Cutaway', down: 'Walls down' }[S.cut];
+  $('tools').innerHTML = TOOLS.map(([id, n], i) => btn('t-' + id, n, S.tool === id, `<kbd>${KEYS[i]}</kbd>`)).join('') +
+    `<span class="sep"></span>` + btn('fpBtn', 'First person', S.fp, '<kbd>F</kbd>') + btn('pawnBtn', 'Pawn build', S.pawn, '<kbd>P</kbd>') + (S.pawn || pawn.busy ? btn('pawnSpd', `Speed ${S.pawnSpeed}×`, false) + `<button id="pawnStop" ${pawn.busy ? '' : 'disabled'}>Clear jobs</button>` : '') +
+    `<span class="sep"></span><button id="rot" aria-label="Rotate">⟳ <kbd>Q/E</kbd></button>` +
+    `<button id="undo" ${world.undoStack.length ? '' : 'disabled'}>Undo</button><button id="redo" ${world.redoStack.length ? '' : 'disabled'}>Redo</button>` +
+    btn('cut', cutL, S.cut !== 'up', '') + btn('integ', 'Integrity', view.integrity) + btn('lightBtn', 'Light', S.light);
+  let ctx = '';
+  if (S.tool === 'wall' || S.tool === 'room') ctx = [2, 4, 6, 8].map(h => btn('h-' + h, `${h * CELL} m tall`, S.h === h)).join('') + '<span class="sep"></span>' + btn('th-1', `Edge walls ${world.thin} m`, S.thin) + btn('th-0', `Block walls ${CELL} m`, !S.thin);
+  else if (['block', 'carve', 'replace', 'paint'].includes(S.tool)) ctx = STAMPS.map(id => btn('s-' + id, world.stamps[id].name, S.stamp === id)).join('');
+  if (S.tool === 'paint') ctx += '<span class="sep"></span>' + PAINT.map((c, i) => `<button id="pc-${i}" aria-pressed="${S.paint === c}" aria-label="Paint ${c}"><span class="sw" style="background:${c}"></span></button>`).join('') + btn('pc-x', 'Clear paint', S.paint === null);
+  if (S.tool === 'decor') ctx = DECOR.map(id => btn('d-' + id, world.decorDefs[id].name, S.decor === id)).join('');
+  if (S.tool === 'piece') ctx = PIECES.map(id => btn('pc_' + id, world.pieceDefs[id].name, S.piece === id)).join('') + '<span class="sep"></span>' +
+    SNAPS.map(([id, n]) => btn('sn-' + id, n, S.snap === id, id === 'auto' ? '<kbd>Tab</kbd>' : '')).join('') +
+    (S.snap === 'point' ? btn('cr-p', '◀', false, '<kbd>Z</kbd>') + `<span class="lbl">Corner ${S.corner % world.pieceDefs[S.piece].snaps.length + 1}/${world.pieceDefs[S.piece].snaps.length}</span>` + btn('cr-n', '▶', false, '<kbd>X</kbd>') : '');
+  if (S.tool === 'interior') ctx = Object.entries(THEMES).map(([id, t]) => btn('gt-' + id, t.name, S.gen.theme === id)).join('') + '<span class="sep"></span>' +
+    GEN_SIZES.map(([w, d], i) => btn('gs-' + i, `${w * CELL}×${d * CELL} m`, S.gen.size[0] === w)).join('') + '<span class="sep"></span>' +
+    [1, 2].map(n => btn('gf-' + n, n === 1 ? '1 floor' : '2 floors', S.gen.floors === n)).join('') + '<span class="sep"></span>' +
+    `<label class="lbl" for="gseed">Seed</label><input id="gseed" inputmode="numeric" value="${S.gen.seed}" aria-label="Seed">` + btn('gnew', 'New seed') +
+    '<span class="sep"></span>' + btn('gmk', 'Markers', S.gen.markers) + btn('gclr', 'Clear markers');
+  if (S.tool === 'terrain') ctx = TERR.map(([id, n]) => btn('to-' + id, n, S.terr.op === id)).join('') + '<span class="sep"></span>' +
+    (S.terr.op === 'paint' ? LAYERS.map((l, i) => btn('tl-' + i, l.name, S.terr.layer === i, `<span class="sw" style="background:${l.color}"></span>`)).join('') + '<span class="sep"></span>' : '') +
+    [1.5, 3, 5, 8].map(r => btn('ts-' + r, `${r} m brush`, S.terr.size === r)).join('') + [[0.25, 'Gentle'], [0.5, 'Medium'], [1, 'Strong']].map(([v, n]) => btn('tk-' + v, n, S.terr.strength === v)).join('');
+  $('ctx').innerHTML = ctx;
+  $('mats').innerHTML = ['wall', 'room', 'block', 'replace', 'piece'].includes(S.tool) ? MATS.map(id => btn('m-' + id, world.mats[id].name, S.mat === id, `<span class="sw" style="background:${world.mats[id].color}"></span>`)).join('') : '';
+  TOOLS.forEach(([id]) => $('t-' + id).onclick = () => setTool(id));
+  $('rot').onclick = () => rotate(1); $('undo').onclick = undo; $('redo').onclick = redo;
+  $('cut').onclick = cycleCut; $('integ').onclick = () => { view.setIntegrity(!view.integrity); renderUI(); };
+  if ($('th-1')) { $('th-1').onclick = () => { S.thin = true; renderUI(); }; $('th-0').onclick = () => { S.thin = false; renderUI(); }; }
+  $('lightBtn').onclick = () => { S.light = !S.light; renderLight(); renderUI(); };
+  $('pawnBtn').onclick = togglePawn; $('fpBtn').onclick = toggleFP;
+  if ($('pawnSpd')) $('pawnSpd').onclick = () => { S.pawnSpeed = { 1: 3, 3: 10, 10: 1 }[S.pawnSpeed]; pawn.timeScale = S.pawnSpeed; renderUI(); };
+  if ($('pawnStop')) $('pawnStop').onclick = () => { pawn.cancel(); toast('Jobs cleared'); renderUI(); };
+  PIECES.forEach(id => { const b = $('pc_' + id); if (b) b.onclick = () => { S.piece = id; S.corner = 0; renderUI(); }; });
+  Object.keys(THEMES).forEach(id => { const b = $('gt-' + id); if (b) b.onclick = () => { S.gen.theme = id; renderUI(); }; });
+  GEN_SIZES.forEach((sz, i) => { const b = $('gs-' + i); if (b) b.onclick = () => { S.gen.size = sz; lastKey = ''; renderUI(); }; });
+  [1, 2].forEach(n => { const b = $('gf-' + n); if (b) b.onclick = () => { S.gen.floors = n; lastKey = ''; renderUI(); }; });
+  if ($('gseed')) {
+    $('gseed').onchange = e => { S.gen.seed = (parseInt(e.target.value, 10) >>> 0) || 1; };
+    $('gnew').onclick = () => { S.gen.seed = (Math.random() * 1e6) | 0; renderUI(); };
+    $('gmk').onclick = () => { S.gen.markers = !S.gen.markers; view.setMarkers(world.markers, S.gen.markers); renderUI(); };
+    $('gclr').onclick = () => { world.markers = []; view.setMarkers([], S.gen.markers); toast('Markers cleared'); };
+  }
+  SNAPS.forEach(([id]) => { const b = $('sn-' + id); if (b) b.onclick = () => { S.snap = id; lastKey = ''; renderUI(); }; });
+  if ($('cr-p')) { $('cr-p').onclick = () => cycleCorner(-1); $('cr-n').onclick = () => cycleCorner(1); }
+  TERR.forEach(([id]) => { const b = $('to-' + id); if (b) b.onclick = () => { S.terr.op = id; renderUI(); }; });
+  LAYERS.forEach((l, i) => { const b = $('tl-' + i); if (b) b.onclick = () => { S.terr.layer = i; renderUI(); }; });
+  [1.5, 3, 5, 8].forEach(r => { const b = $('ts-' + r); if (b) b.onclick = () => { S.terr.size = r; renderUI(); }; });
+  [0.25, 0.5, 1].forEach(v => { const b = $('tk-' + v); if (b) b.onclick = () => { S.terr.strength = v; renderUI(); }; });
+  [2, 4, 6, 8].forEach(h => { const b = $('h-' + h); if (b) b.onclick = () => { S.h = h; renderUI(); }; });
+  STAMPS.forEach(id => { const b = $('s-' + id); if (b) b.onclick = () => { S.stamp = id; renderUI(); }; });
+  DECOR.forEach(id => { const b = $('d-' + id); if (b) b.onclick = () => { S.decor = id; renderUI(); }; });
+  MATS.forEach(id => { const b = $('m-' + id); if (b) b.onclick = () => { S.mat = id; renderUI(); }; });
+  PAINT.forEach((c, i) => { const b = $('pc-' + i); if (b) b.onclick = () => { S.paint = c; renderUI(); }; });
+  if ($('pc-x')) $('pc-x').onclick = () => { S.paint = null; renderUI(); };
+  renderStats(); lastKey = '';
+}
+// ---------- first person ----------
+const isTouch = matchMedia('(pointer: coarse)').matches;
+function toggleFP() {
+  S.fp = !S.fp;
+  if (S.fp) {
+    player.pos.x = cam.t.x; player.pos.z = cam.t.z; player.pos.y = world.terrain.heightAt(cam.t.x, cam.t.z) + 0.1; player.vel.y = 0; player.unstick();
+    fp.yaw = cam.yaw; fp.pitch = -0.12; fp.cutWas = S.cut; S.cut = 'up'; camera.near = 0.05; camera.updateProjectionMatrix();
+    toast(isTouch ? 'First person: left pad moves, drag to look, tap to build' : 'First person: click to look around · Esc frees the mouse · F to leave');
+  } else {
+    try { document.exitPointerLock?.(); } catch {}
+    cam.t.set(player.pos.x, player.pos.y + 1.2, player.pos.z); cam.yaw = fp.yaw; S.cut = fp.cutWas || 'up'; camera.near = 0.1; camera.updateProjectionMatrix();
+  }
+  $('xhair').hidden = !S.fp; $('fptouch').hidden = !(S.fp && isTouch); held.visible = S.fp; lastKey = '';
+  renderUI();
+}
+const locked = () => document.pointerLockElement === canvas;
+function lockPointer() { try { const r = canvas.requestPointerLock?.(); r?.catch?.(() => { fp.lockFailed = true; }); } catch { fp.lockFailed = true; } }
+const centre = () => [innerWidth / 2, innerHeight / 2];
+document.addEventListener('pointerlockerror', () => { fp.lockFailed = true; toast('Mouse capture is blocked here: hold right-drag to look', true); });
+function togglePawn() { S.pawn = !S.pawn; toast(S.pawn ? 'Pawn build on: the worker builds what you place' : 'Pawn build off: placing is instant'); renderUI(); }
+const HINT = { piece: 'Click to place a Valheim piece. Tab cycles snap mode; Z / X picks the ghost corner (Shift = free)', terrain: 'Drag on the ground to sculpt; Shift lowers while raising', wall: 'Drag between grid points to draw a wall', room: 'Drag a rectangle to build a floored room', block: 'Click a face to stamp blocks', carve: 'Click blocks to carve them out, or a decoration to remove it', replace: 'Click blocks to swap their material', paint: 'Click to paint, Shift-click to paint a whole surface', decor: 'Click a floor, wall, ceiling or tabletop', strike: 'Click a block to damage it', repair: 'Click a damaged block to repair it', interior: 'Click open ground to generate a building with rooms, doors, furniture and game markers' };
+function setTool(t) { S.tool = t; drag = null; view.footprintAt(null); view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.brushAt(null); renderUI(); status(HINT[t]); }
+const cycleSnap = () => { S.snap = SNAPS[(SNAPS.findIndex(x => x[0] === S.snap) + 1) % SNAPS.length][0]; lastKey = ''; renderUI(); toast(SNAPS.find(x => x[0] === S.snap)[1]); };
+const cycleCorner = d => { const n = world.pieceDefs[S.piece].snaps.length; S.corner = (S.corner + d + n) % n; if (S.snap !== 'point') S.snap = 'point'; lastKey = ''; renderUI(); };
+const rotate = d => { if (S.tool === 'piece') S.yaw = (S.yaw + d * Math.PI / 8 + Math.PI * 2) % (Math.PI * 2); else S.r = (S.r + d + 4) % 4; lastKey = ''; };
+function cycleCut() { S.cut = { up: 'cut', cut: 'down', down: 'up' }[S.cut]; renderUI(); }
+function undo() { if (world.undo()) toast('Undone'); renderUI(); }
+function redo() { if (world.redo()) toast('Redone'); renderUI(); }
+world.on('change', e => {
+  renderStats();
+  if (e.terrain?.size || e.terrainAll) placeTrees();
+  if (e.collapsed?.length) toast(`${e.collapsed.length} piece${e.collapsed.length > 1 ? 's' : ''} collapsed${e.fell?.length ? ` · ${e.fell.length} item${e.fell.length > 1 ? 's' : ''} fell` : ''}`, true);
+  else if (e.fell?.length) toast(`${e.fell.length} item${e.fell.length > 1 ? 's' : ''} fell`, true);
+  const u = $('undo'), r = $('redo'); if (u) { u.disabled = !world.undoStack.length; r.disabled = !world.redoStack.length; }
+  lastKey = '';
+});
+
+// ---------- lighting panel ----------
+const LT = ['sun', 'ambient', 'exposure', 'lampPower', 'fog'];
+function renderLight() {
+  const o = rig.o; $('light').hidden = !S.light;
+  $('lt-time').value = o.time; $('lt-cycle').checked = o.cycle; $('lt-speed').value = o.minutesPerDay;
+  for (const k of LT) { $('lt-' + k).value = o[k]; $('lo-' + k).textContent = (+o[k]).toFixed(2); }
+  $('lt-lamps').value = o.lamps; $('lt-shadows').value = o.shadows; $('lt-shadowSize').value = o.shadowSize;
+  $('lt-filmic').checked = o.filmic; $('lt-stars').checked = o.stars;
+}
+$('lt-time').oninput = e => rig.set({ time: +e.target.value, cycle: false }) && ($('lt-cycle').checked = false);
+$('lt-cycle').onchange = e => rig.set({ cycle: e.target.checked });
+$('lt-speed').onchange = e => rig.set({ minutesPerDay: +e.target.value });
+for (const k of LT) $('lt-' + k).oninput = e => { rig.set({ [k]: +e.target.value }); $('lo-' + k).textContent = (+e.target.value).toFixed(2); };
+$('lt-lamps').onchange = e => rig.set({ lamps: +e.target.value });
+$('lt-shadows').onchange = e => rig.set({ shadows: e.target.value });
+$('lt-shadowSize').onchange = e => rig.set({ shadowSize: +e.target.value });
+$('lt-filmic').onchange = e => rig.set({ filmic: e.target.checked });
+$('lt-stars').onchange = e => rig.set({ stars: e.target.checked });
+document.querySelectorAll('#light .presets button').forEach(b => b.onclick = () => { rig.set({ time: +b.dataset.t, cycle: false }); renderLight(); });
+
+// ---------- persistence ----------
+const KEY = 'hybrid-build-save';
+function save() { try { localStorage.setItem(KEY, JSON.stringify(world.serialize())); toast('Saved'); } catch { toast('Saving is unavailable here', true); } }
+function load() { let d = null; try { d = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {} if (!d) return toast('No save found', true); world.load(d); view.setMarkers(world.markers, S.gen.markers); renderUI(); toast('Loaded'); }
+let resetArm = 0;
+function resetClick() { if (!resetArm) { resetArm = 1; toast('Tap Reset again to confirm'); setTimeout(() => resetArm = 0, 2500); return; } resetArm = 0; pawn.cancel(); world.terrain.h.fill(0); world.terrain.layer.fill(0); world.load({}); buildSeed(world); world.load(world.serialize()); view.setMarkers([], S.gen.markers); renderUI(); toast('World reset'); }
+
+// ---------- camera ----------
+function updateCam() {
+  if (S.fp) { const e = player.eye; camera.position.set(e.x, e.y, e.z); camera.rotation.set(fp.pitch, fp.yaw, 0, 'YXZ'); return; }
+  const cp = Math.cos(cam.pitch);
+  camera.position.set(cam.t.x + cam.dist * cp * Math.sin(cam.yaw), cam.t.y + cam.dist * Math.sin(cam.pitch), cam.t.z + cam.dist * cp * Math.cos(cam.yaw));
+  camera.lookAt(cam.t);
+}
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize);
+function pan(rx, fz) { const f = new THREE.Vector3(-Math.sin(cam.yaw), 0, -Math.cos(cam.yaw)), r = new THREE.Vector3(Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)); cam.t.addScaledVector(r, rx).addScaledVector(f, fz); }
+
+// ---------- picking ----------
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function setRay(x, y) { const r = canvas.getBoundingClientRect(); ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); }
+function pick(x, y) {
+  const h = pickRaw(x, y);
+  return S.fp && h && h.t > fp.reach ? null : h;
+}
+function pickRaw(x, y) {
+  setRay(x, y);
+  const o = ray.ray.origin, d = ray.ray.direction;
+  // skip cells hidden by cutaway: march past them
+  let h = world.raycast(o, d), guard = 0;
+  const hk = h => h.key ?? K(...h.cell);
+  while (h && !h.ground && guard++ < 40 && view.hiddenAt(...world.centre(hk(h)))) {
+    const t = h.t + 0.001, o2 = { x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t };
+    const sub = rayPast(o2, d, hk(h)); if (!sub) { h = null; break; } h = { ...sub, t: sub.t + t };
+  }
+  const dh = view.pickDecor(ray), ph = view.pickPiece(ray);
+  if (dh && (!h || dh.t < h.t) && (!ph || dh.t <= ph.t)) return { decorId: dh.decorId, point: dh.point, t: dh.t, cell: h?.cell || [0, -1, 0], normal: [0, 1, 0] };
+  if (ph && (!h || ph.t < h.t)) {
+    // piece face: snap the normal to an axis so block/decor targeting works on pieces too
+    const n = ph.normal, ax = [0, 1, 2].reduce((m, i) => Math.abs(n[i]) > Math.abs(n[m]) ? i : m, 0), ni = [0, 0, 0]; ni[ax] = Math.sign(n[ax]);
+    const front = [0, 1, 2].map(i => Math.floor((ph.point[['x', 'y', 'z'][i]] + ni[i] * 0.01) / CELL));
+    return { piece: ph.piece, key: ph.piece, point: ph.point, t: ph.t, normal: ni, cell: front.map((v, i) => v - ni[i]) };
+  }
+  return h;
+}
+function rayPast(o, d, k) {
+  // temporarily treat the hidden cell / wall as empty
+  const map = typeof k === 'string' ? world.pieces : k < 0 ? world.walls : world.cells, c = map.get(k); map.delete(k);
+  const r = world.raycast(o, d); map.set(k, c); return r;
+}
+function planeVertex(x, y, cy) {
+  setRay(x, y);
+  const o = ray.ray.origin, d = ray.ray.direction, py = cy * CELL;
+  if (Math.abs(d.y) < 1e-4) return null;
+  const t = (py - o.y) / d.y; if (t < 0) return null;
+  return [Math.round((o.x + d.x * t) / CELL), cy, Math.round((o.z + d.z * t) / CELL)];
+}
+const edgeWalls = () => S.thin; // Sims-style edge walls vs Enshrouded block walls
+const stampWH = () => { const [sx, sy, sz] = world.stamps[S.stamp].size; return [Math.max(sx, sz), sy]; };
+const wallSide = h => (h.normal[0] + h.normal[2] > 0 ? 1 : 0);
+function floodEdges(e) {
+  const k0 = keyOf(e), s0 = world.walls.get(k0); if (!s0) return [];
+  const out = [], seen = new Set([k0]), q = [e];
+  while (q.length && out.length < 4000) {
+    const c = q.pop(); out.push(c);
+    for (const n of c[3] === 0 ? [[c[0] + 1, c[1], c[2], 0], [c[0] - 1, c[1], c[2], 0], [c[0], c[1] + 1, c[2], 0], [c[0], c[1] - 1, c[2], 0]] : [[c[0], c[1], c[2] + 1, 1], [c[0], c[1], c[2] - 1, 1], [c[0], c[1] + 1, c[2], 1], [c[0], c[1] - 1, c[2], 1]]) {
+      const k = keyOf(n), v = world.walls.get(k); if (!v || seen.has(k) || v.m !== s0.m) continue; seen.add(k); q.push(n);
+    }
+  }
+  return out;
+}
+const target = h => h && [h.cell[0] + h.normal[0], h.cell[1] + h.normal[1], h.cell[2] + h.normal[2]];
+function planeCell(x, y, cy) {
+  setRay(x, y);
+  const o = ray.ray.origin, d = ray.ray.direction, py = cy * CELL + CELL / 2;
+  if (Math.abs(d.y) < 1e-4) return null;
+  const t = (py - o.y) / d.y; if (t < 0) return null;
+  return [Math.floor((o.x + d.x * t) / CELL), cy, Math.floor((o.z + d.z * t) / CELL)];
+}
+const faceR = h => (h && h.normal[0] !== 0 ? 1 : 0);
+
+// ---------- tool logic ----------
+let drag = null, lastKey = '', lastPrev = null, mods = { shift: false, ctrl: false };
+function flood(start) {
+  const s = world.cells.get(K(...start)); if (!s) return [];
+  const out = [], seen = new Set([K(...start)]), q = [start];
+  while (q.length && out.length < 6000) {
+    const c = q.pop(); out.push(c);
+    for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
+      const n = [c[0] + dx, c[1] + dy, c[2] + dz], k = K(...n), v = world.cells.get(k);
+      if (!v || seen.has(k) || v.m !== s.m || v.p !== s.p) continue; seen.add(k); q.push(n);
+    }
+  }
+  return out;
+}
+function stampAt(h, offset) {
+  const at = offset ? target(h) : h.cell;
+  return world.stampCells(S.stamp, at, (faceR(h) + S.r) % 4);
+}
+function preview(x, y) {
+  const h = pick(x, y);
+  const fine = h && (h.decorId != null || S.tool === 'piece' || S.tool === 'terrain');
+  const key = [S.tool, S.mat, S.stamp, S.decor, S.piece, S.snap, S.corner, S.yaw, S.r, S.h, S.paint, S.thin, S.terr.op, S.terr.size, mods.shift, mods.ctrl, drag && drag.end?.join(), h && (h.decorId ?? (h.key ?? '') + h.cell.join() + h.normal.join()), fine && h.point && [h.point.x.toFixed(2), h.point.y.toFixed(2), h.point.z.toFixed(2)].join()].join('|');
+  if (key === lastKey) return lastPrev;
+  lastKey = key; view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.cursorAt(null); view.brushAt(null);
+  const P = { h };
+  const tl = S.tool, mat = world.mats[S.mat];
+  if (tl === 'terrain') {
+    if (!h) { status('Point at the ground'); return lastPrev = P; }
+    view.brushAt(h.point.x, h.point.z, S.terr.size);
+    const op = S.terr.op === 'raise' && mods.shift ? 'lower' : S.terr.op;
+    status(`${TERR.find(t => t[0] === op)[1]}${op === 'paint' ? ' · ' + LAYERS[S.terr.layer].name : ''} · ${S.terr.size} m brush · ground ${world.terrain.heightAt(h.point.x, h.point.z).toFixed(2)} m`);
+    return lastPrev = P;
+  }
+  if (tl === 'interior') {
+    view.footprintAt(null);
+    if (!h || !h.point) { status('Point at open ground'); return lastPrev = P; }
+    const site = genSite(h.point), b = site.box;
+    const blocked = world.collidesBox({ x: b.x0, y: site.ground + 0.3, z: b.z0 }, { x: b.x1, y: site.ground + S.gen.floors * 3.5 + 1, z: b.z1 });
+    view.footprintAt({ ...b, y: site.ground }, blocked ? '#ff3b30' : '#5fe0cc'); P.site = blocked ? null : site;
+    status(blocked ? 'Site is not clear' : `${THEMES[S.gen.theme].name} · ${S.gen.size[0] * CELL}×${S.gen.size[1] * CELL} m · ${S.gen.floors} floor${S.gen.floors > 1 ? 's' : ''} · seed ${S.gen.seed}`, blocked);
+    return lastPrev = P;
+  }
+  if (tl === 'piece') {
+    if (!h || h.decorId != null) { status('Point at the ground, a block or a piece'); return lastPrev = P; }
+    const mode = mods.shift ? 'free' : S.snap;
+    const pv = world.piecePreview(S.piece, S.mat, h.point, S.yaw, { snap: mode, corner: S.corner }); P.ppv = pv;
+    if (pv && mode !== 'free') pv.near = world.snapPointsNear(h.point, 1.2);
+    view.ghostPieceAt(pv);
+    const sl = { auto: 'auto snap', point: `corner ${pv.corner + 1}/${pv.snaps.length}${pv.target ? ' → snapped' : ''}`, grid: 'grid', free: 'free' }[mode];
+    status(pv.valid ? `${world.pieceDefs[S.piece].name} · ${mat.name} · ${pv.grounded ? 'grounded' : 'support ' + Math.round(pv.ratio * 100) + '%'} · cost ${pv.cost} · ${sl}` : pv.reason, !pv.valid);
+    return lastPrev = P;
+  }
+  if (tl === 'wall' || tl === 'room') {
+    if (drag?.start) {
+      const a = drag.start, b = drag.end || drag.start, ew = edgeWalls();
+      const cells = tl === 'wall' ? (ew ? world.wallEdges(a, b, S.h) : world.wallCells(a, b, S.h)) : (ew ? world.roomEdges(a, b, S.h) : world.roomCells(a, b, S.h));
+      P.cells = cells;
+      if (tl === 'wall' && mods.ctrl) { const ex = cells.filter(c => world.has(keyOf(c))); view.ghostCells(ex, '#ff3b30'); status(`Erase ${ex.length} wall pieces`); return lastPrev = P; }
+      const chk = world.checkPlace(cells, S.mat); P.chk = chk;
+      view.ghostCells(chk.add.length ? cells : [], chk.valid ? supportColor(chk.ratio, false) : '#ff3b30');
+      const len = ax => Math.abs(b[ax] - a[ax]) + (tl === 'wall' && ew ? 0 : 1);
+      const span = tl === 'wall' ? `${Math.max(len(0), len(2)) * CELL} m` : `${len(0) * CELL} × ${len(2) * CELL} m`;
+      status(chk.valid ? `${tl === 'wall' ? 'Wall' : 'Room'} ${span} · ${mat.name} · ${chk.add.length} pieces · cost ${chk.cost}` : chk.reason, !chk.valid);
+    } else if (h && !h.decorId) { const t = target(h); view.cursorAt(t); status(HINT[tl]); }
+    return lastPrev = P;
+  }
+  if (!h) { status('Point at the ground or a block'); return lastPrev = P; }
+  if (tl === 'decor') {
+    const pv = world.decorPreview(S.decor, h, S.r); P.pv = pv;
+    if (!pv.pos && !pv.valid) { status(pv.reason, true); return lastPrev = P; }
+    view.ghostDecorAt(pv, S.decor);
+    status(pv.valid ? `${world.decorDefs[S.decor].name} · cost ${pv.cost}` : pv.reason, !pv.valid);
+    return lastPrev = P;
+  }
+  if (h.decorId != null) {
+    const d = world.decor.get(h.decorId), name = world.decorDefs[d.type].name;
+    if (tl === 'carve' || tl === 'strike') { status(`${name} · click to remove`); }
+    else status(`${name}`);
+    return lastPrev = P;
+  }
+  if (tl === 'block') {
+    const cells = stampAt(h, true), chk = world.checkPlace(cells, S.mat); P.cells = cells; P.chk = chk;
+    view.ghostCells(chk.add.length ? cells : [],chk.valid ? supportColor(chk.ratio, false) : '#ff3b30');
+    status(chk.valid ? `${world.stamps[S.stamp].name} · ${mat.name} · ${chk.add.length} blocks · weakest ${Math.round(chk.ratio * 100)}% · cost ${chk.cost}` : chk.reason, !chk.valid);
+    return lastPrev = P;
+  }
+  if (h.ground) { status('Point at a block'); view.cursorAt(target(h)); return lastPrev = P; }
+  const item = h.piece || h.edge || h.cell, k = keyOf(item), c = world.node(k); if (!c) return lastPrev = P;
+  const [hp, max] = world.cellHp(k);
+  const info = `${world.mats[c.m].name} ${h.piece ? world.pieceDefs[c.defId].name.toLowerCase() : h.edge ? 'wall' : 'block'} · ${world.grounded(k) ? 'grounded' : 'support ' + Math.round(world.ratio(k) * 100) + '%'} · HP ${Math.round(hp)}/${max}`;
+  if (h.piece) { P.cells = [h.piece]; status(`${{ carve: 'Remove', replace: 'Replace with ' + mat.name, paint: 'Pieces use their material colour', strike: 'Strike', repair: 'Repair' }[tl] || ''} · ${info}`); return lastPrev = P; }
+  if (tl === 'carve' || tl === 'replace' || tl === 'paint') {
+    const [ww, hh] = stampWH();
+    const cells = h.edge ? (tl === 'paint' && mods.shift ? floodEdges(h.edge) : world.edgeRun(h.edge, ww, hh)) : (tl === 'paint' && mods.shift ? flood(h.cell) : stampAt(h, false));
+    P.cells = cells.filter(c => world.has(keyOf(c))); P.side = h.edge ? wallSide(h) : undefined;
+    view.ghostCells(P.cells, tl === 'carve' ? '#ff3b30' : tl === 'replace' ? mat.color : (S.paint || '#ffffff'));
+    status(`${{ carve: 'Carve', replace: 'Replace with ' + mat.name, paint: h.edge ? 'Paint this side of' : 'Paint' }[tl]} ${P.cells.length} piece${P.cells.length === 1 ? '' : 's'} · ${info}`);
+  } else { if (h.edge) view.ghostCells([h.edge], tl === 'strike' ? '#ff6b5e' : '#7cf0d0'); else view.cursorAt(h.cell, tl === 'strike' ? '#ff6b5e' : '#7cf0d0'); status(info); }
+  return lastPrev = P;
+}
+function genSite(p) {
+  const [W, D] = S.gen.size, x0 = Math.round(p.x / CELL) - (W >> 1), z0 = Math.round(p.z / CELL) - (D >> 1);
+  const box = { x0: x0 * CELL, z0: z0 * CELL, x1: (x0 + W) * CELL, z1: (z0 + D + (S.gen.floors > 1 ? 2 : 0)) * CELL };
+  return { x: x0 * CELL, z: z0 * CELL, box, ground: world.terrain.heightAt((box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2) };
+}
+function generateAt(site) {
+  const plan = planInterior({ seed: S.gen.seed, theme: S.gen.theme, size: S.gen.size, floors: S.gen.floors, site: { x: site.x, z: site.z }, ground: site.ground });
+  if (!plan) { toast('No valid layout for this seed, try another', true); return; }
+  const r = buildInterior(world, plan, { pawn: S.pawn ? pawn : null, id: 'b' + S.gen.seed + '_' + Math.round(site.x) + '_' + Math.round(site.z) });
+  if (!r.ok) { toast(r.reason, true); return; }
+  view.setMarkers(world.markers, S.gen.markers);
+  const g = plan.game;
+  toast(`${g.rooms.length} rooms · ${g.doors.length} doors · ${g.spawns.length} spawns · ${g.loot.length} loot${S.pawn ? ' · queued' : ''}`);
+  S.gen.seed = (Math.random() * 1e6) | 0;
+}
+function commit(x, y) {
+  lastKey = ''; const P = preview(x, y), h = P.h, tl = S.tool;
+  if (tl === 'interior') { if (P.site) generateAt(P.site); else toast('Site is not clear', true); renderUI(); lastKey = ''; preview(x, y); return; }
+  if (tl === 'decor') { if (P.pv?.valid) (S.pawn ? pawn.enqueueDecor(P.pv, world.decorDefs[S.decor].name) : world.placeDecor(P.pv)); else if (P.pv) toast(P.pv.reason, true); }
+  else if (tl === 'piece') { if (P.ppv?.valid) (S.pawn ? pawn.enqueuePiece(P.ppv, world.pieceDefs[S.piece].name) : world.placePiece(P.ppv)); else if (P.ppv) toast(P.ppv.reason, true); }
+  else if (tl === 'terrain') return;
+  else if (h?.piece && ['carve', 'replace', 'strike', 'repair'].includes(tl)) {
+    if (tl === 'carve') world.carve([h.piece]); else if (tl === 'replace') world.replace([h.piece], S.mat);
+    else if (tl === 'strike') { const r = world.damage(h.piece, 45); if (r?.hp === 0) toast('Destroyed'); } else toast(world.repair(h.piece) ? 'Repaired' : 'Not damaged');
+  }
+  else if (h?.decorId != null && (tl === 'carve' || tl === 'strike')) world.removeDecor(h.decorId);
+  else if (tl === 'block') { if (P.chk?.valid) buildCells(P.cells, world.stamps[S.stamp].name); else if (P.chk) toast(P.chk.reason, true); }
+  else if (!h || h.ground || h.decorId != null) return;
+  else if (tl === 'carve') world.carve(P.cells);
+  else if (tl === 'replace') world.replace(P.cells, S.mat);
+  else if (tl === 'paint') world.paint(P.cells, S.paint, P.side);
+  else if (tl === 'strike') { const r = world.damage(h.edge || h.cell, 45); if (r?.hp === 0) toast('Destroyed'); }
+  else if (tl === 'repair') toast(world.repair(h.edge || h.cell) ? 'Repaired' : 'Not damaged');
+  renderUI(); lastKey = ''; preview(x, y);
+}
+function startDrag(x, y) {
+  const h = pick(x, y); if (!h || h.decorId != null) return false;
+  const t = target(h), vtx = S.tool === 'wall' && edgeWalls();
+  const s = vtx ? [Math.round(h.point.x / CELL), t[1], Math.round(h.point.z / CELL)] : t;
+  drag = { start: s, end: s, vtx }; lastKey = ''; return true;
+}
+function moveDrag(x, y) { if (!drag) return; const e = drag.vtx ? planeVertex(x, y, drag.start[1]) : planeCell(x, y, drag.start[1]); if (e) drag.end = e; }
+function endDrag() {
+  if (!drag) return; lastKey = '';
+  const P = lastPrev; drag = null; view.ghostCells(null);
+  if (!P?.cells) return;
+  if (S.tool === 'wall' && mods.ctrl) world.carve(P.cells);
+  else if (P.chk?.valid) buildCells(P.cells, S.tool === 'wall' ? 'Wall' : 'Room');
+  else if (P.chk) toast(P.chk.reason, true);
+  renderUI();
+}
+/** Instant placement, or hand the job to the pawn (built later, piece by piece). */
+function buildCells(cells, label) {
+  if (!S.pawn) return world.place(cells, S.mat);
+  const r = pawn.enqueueCells(cells, S.mat, label); if (r.valid) toast(`${label} queued for the pawn · ${r.order.length} pieces`); return r;
+}
+// terrain strokes: one undo step per drag
+let stroke = null;
+function sculptAt(x, y) {
+  const h = pick(x, y); if (!h) return;
+  const op = S.terr.op === 'raise' && mods.shift ? 'lower' : S.terr.op;
+  if (!stroke.target && op === 'flatten') stroke.target = world.terrain.heightAt(h.point.x, h.point.z);
+  world.sculpt({ op, x: h.point.x, z: h.point.z, radius: S.terr.size, strength: S.terr.strength * (op === 'paint' ? 1 : 0.35), target: stroke.target ?? 0, layer: S.terr.layer }, { group: stroke.id });
+  view.brushAt(h.point.x, h.point.z, S.terr.size);
+}
+// ---------- input ----------
+let mouse = null, keys = new Set(), ptrs = new Map(), pinch = null, touchDrag = false;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+// first-person pointer handling (pointer lock on desktop, pad + look on touch)
+let fpPtr = new Map();
+function fpDown(e) {
+  const touch = e.pointerType !== 'mouse';
+  if (!touch && !locked() && !fp.lockFailed && e.button === 0) { lockPointer(); return; }
+  const [cx, cy] = centre();
+  const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, b: e.button, moved: false, touch, pad: touch && e.clientX < innerWidth * 0.4 && e.clientY > innerHeight * 0.35 };
+  fpPtr.set(e.pointerId, p);
+  if (p.pad || (touch && fpPtr.size > 1)) return;
+  if (e.button === 2 && (locked() || touch)) { const h = pick(cx, cy); if (h?.decorId != null) world.removeDecor(h.decorId); else if (h && !h.ground) world.carve([h.piece || h.edge || h.cell]); swing(); renderUI(); return; }
+  if (e.button !== 0) return;
+  if (S.tool === 'wall' || S.tool === 'room') p.dragging = startDrag(cx, cy);
+  if (S.tool === 'terrain') { stroke = { id: 'stroke' + now(), t: 0 }; p.sculpt = true; sculptAt(cx, cy); }
+}
+function fpMove(e) {
+  const p = fpPtr.get(e.pointerId), [cx, cy] = centre();
+  if (locked()) { fp.yaw -= e.movementX * 0.0022; fp.pitch = Math.max(-1.5, Math.min(1.5, fp.pitch - e.movementY * 0.0022)); }
+  if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (Math.hypot(p.x - p.sx, p.y - p.sy) > 8) p.moved = true;
+  if (p.pad) { const vx = (p.x - p.sx) / 50, vy = (p.y - p.sy) / 50, m = Math.max(1, Math.hypot(vx, vy)); fp.joy = { x: vx / m, y: -vy / m }; $('pad').firstChild.style.transform = `translate(${fp.joy.x * 36}px,${-fp.joy.y * 36}px)`; return; }
+  if ((p.touch && !p.dragging && !p.sculpt) || (!locked() && p.b === 2)) { fp.yaw -= dx * 0.005; fp.pitch = Math.max(-1.5, Math.min(1.5, fp.pitch - dy * 0.005)); }
+  if (p.dragging) moveDrag(cx, cy);
+  if (p.sculpt && now() - stroke.t > 55) { stroke.t = now(); sculptAt(cx, cy); }
+}
+function fpUp(e) {
+  const p = fpPtr.get(e.pointerId); if (!p) return;
+  fpPtr.delete(e.pointerId);
+  const [cx, cy] = centre();
+  if (p.pad) { fp.joy = { x: 0, y: 0 }; $('pad').firstChild.style.transform = ''; return; }
+  if (e.type !== 'pointerup') { if (p.dragging) { drag = null; view.ghostCells(null); } return; }
+  if (p.dragging) { moveDrag(cx, cy); lastKey = ''; preview(cx, cy); endDrag(); swing(); return; }
+  if (p.sculpt) { stroke = null; renderUI(); return; }
+  if (p.b === 0 && !(p.touch && p.moved)) { commit(cx, cy); swing(); }
+}
+const swing = () => { fp.swing = 1; };
+canvas.addEventListener('pointerdown', e => {
+  canvas.focus();
+  if (S.fp) { mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; try { canvas.setPointerCapture(e.pointerId); } catch {} fpDown(e); return; }
+  canvas.setPointerCapture(e.pointerId);
+  mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey;
+  const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, b: e.button, moved: false, touch: e.pointerType !== 'mouse' };
+  ptrs.set(e.pointerId, p);
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; ptrs.forEach(q => q.moved = true); drag = null; return; }
+  if (!p.touch && e.button === 0 && (S.tool === 'wall' || S.tool === 'room')) p.dragging = startDrag(e.clientX, e.clientY);
+  if (e.button === 0 && S.tool === 'terrain') { stroke = { id: 'stroke' + now(), t: 0 }; p.sculpt = true; sculptAt(e.clientX, e.clientY); }
+});
+canvas.addEventListener('pointermove', e => {
+  mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey;
+  if (S.fp) { fpMove(e); return; }
+  if (e.pointerType === 'mouse') mouse = { x: e.clientX, y: e.clientY };
+  const p = ptrs.get(e.pointerId);
+  if (drag && (p?.dragging || touchDrag)) moveDrag(e.clientX, e.clientY);
+  if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (Math.hypot(p.x - p.sx, p.y - p.sy) > 6) p.moved = true;
+  if (ptrs.size === 2 && pinch) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    cam.dist = Math.min(80, Math.max(4, cam.dist * pinch.d / d)); pan((mx - pinch.mx) * -0.02 * cam.dist / 17, (my - pinch.my) * 0.02 * cam.dist / 17); pinch = { d, mx, my }; return;
+  }
+  if (p.dragging) return;
+  if (p.sculpt && ptrs.size === 1) { if (now() - stroke.t > 55) { stroke.t = now(); sculptAt(e.clientX, e.clientY); } return; }
+  if ((p.b === 2 || (p.touch && p.moved && !touchDrag)) && ptrs.size === 1) { cam.yaw -= dx * 0.006; cam.pitch = Math.min(1.45, Math.max(0.08, cam.pitch + dy * 0.005)); }
+});
+const up = e => {
+  if (S.fp) { fpUp(e); return; }
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null;
+  if (e.type !== 'pointerup') { if (p.dragging) { drag = null; view.ghostCells(null); } return; }
+  if (p.dragging) { moveDrag(e.clientX, e.clientY); preview(e.clientX, e.clientY); endDrag(); return; }
+  if (p.sculpt) { stroke = null; renderUI(); return; }
+  if (p.moved || p.b === 2) return;
+  if (p.b === 1) { const h = pick(e.clientX, e.clientY); if (h?.decorId != null) world.removeDecor(h.decorId); else if (h && !h.ground) world.carve([h.piece || h.edge || h.cell]); renderUI(); return; }
+  if (p.touch && (S.tool === 'wall' || S.tool === 'room')) {
+    if (!drag) { if (startDrag(e.clientX, e.clientY)) { touchDrag = true; preview(e.clientX, e.clientY); status('Tap the end point'); } }
+    else { moveDrag(e.clientX, e.clientY); lastKey = ''; preview(e.clientX, e.clientY); touchDrag = false; endDrag(); }
+    return;
+  }
+  commit(e.clientX, e.clientY);
+};
+canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+canvas.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !drag && !S.fp) { mouse = null; view.ghostCells(null); view.ghostDecorAt(null); view.cursorAt(null); lastKey = ''; } });
+$('jumpBtn').addEventListener('pointerdown', e => { e.preventDefault(); fp.jump = true; setTimeout(() => fp.jump = false, 120); });
+canvas.addEventListener('wheel', e => { e.preventDefault(); if (S.fp) return; cam.dist = Math.min(80, Math.max(4, cam.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase(); mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; lastKey = '';
+  if (mods.ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (mods.ctrl && k === 'y') { e.preventDefault(); redo(); return; }
+  if (mods.ctrl) return;
+  keys.add(k);
+  if (k === 'q') rotate(1); if (k === 'e') rotate(-1);
+  if (k === 'i') { view.setIntegrity(!view.integrity); renderUI(); }
+  if (k === 'k') cycleCut();
+  if (k === 'g') { S.mat = MATS[(MATS.indexOf(S.mat) + 1) % MATS.length]; renderUI(); }
+  if (k === 'escape') { drag = null; touchDrag = false; view.ghostCells(null); }
+  if (k === 'p') togglePawn();
+  if (k === 'tab' && S.tool === 'piece') { e.preventDefault(); cycleSnap(); }
+  if (S.tool === 'piece' && (k === 'z' || k === 'x')) cycleCorner(k === 'z' ? -1 : 1);
+  if (k === 'f') toggleFP();
+  const ti = KEYS.indexOf(k); if (ti >= 0 && TOOLS[ti]) setTool(TOOLS[ti][0]);
+  if (k === ' ') e.preventDefault();
+});
+addEventListener('keyup', e => { keys.delete(e.key.toLowerCase()); mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; lastKey = ''; });
+addEventListener('blur', () => keys.clear());
+
+// ---------- loop ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const sp = 9 * dt * Math.max(0.6, cam.dist / 17), kd = k => keys.has(k) ? 1 : 0;
+  if (S.fp) {
+    player.update(dt, { forward: kd('w') - kd('s') + fp.joy.y, right: kd('d') - kd('a') + fp.joy.x, jump: keys.has(' ') || fp.jump, sprint: mods.shift && (kd('w') || kd('a') || kd('s') || kd('d')), yaw: fp.yaw });
+    fp.swing = Math.max(0, fp.swing - dt * 4);
+    held.rotation.x = 0.35 - Math.sin(fp.swing * Math.PI) * 1.1;
+    held.position.y = -0.34 + (player.onGround ? Math.sin(performance.now() / 140) * 0.008 * Math.hypot(kd('w') - kd('s'), kd('d') - kd('a')) : 0);
+  } else {
+    if (keys.has('w')) pan(0, sp); if (keys.has('s')) pan(0, -sp); if (keys.has('a')) pan(-sp, 0); if (keys.has('d')) pan(sp, 0);
+    if (keys.has(' ')) cam.t.y += sp; if (keys.has('c')) cam.t.y = Math.max(0, cam.t.y - sp);
+  }
+  updateCam();
+  view.setCutaway(S.fp ? 'up' : S.cut, S.fp ? new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z) : cam.t, S.fp ? fp.yaw : cam.yaw);
+  if (S.fp) preview(...centre());
+  else if (mouse && !ptrs.size) preview(mouse.x, mouse.y);
+  else if (drag && mouse) preview(mouse.x, mouse.y);
+  const wasBusy = pawn.busy;
+  pawn.update(dt);
+  const plan = pawn.plan(); view.setPlan(plan);
+  pawnView.update(pawn, plan.active ? pawn._target(plan.active) : null, S.pawn || pawn.busy);
+  if (pawn.busy) { const j = pawn.jobs[0]; statusPawn(`Pawn · ${j.label} ${j.total - j.todo.length}/${j.total}${pawn.jobs.length > 1 ? ` · ${pawn.jobs.length - 1} more queued` : ''} · ${pawn.state === 'walk' ? 'walking' : 'building'}`); }
+  else if (wasBusy) { statusPawn(''); renderUI(); }
+  const { day } = rig.update(dt, S.fp ? new THREE.Vector3(player.pos.x, player.pos.y + 1, player.pos.z) : cam.t, view.glowSources(), g => view.setGlow(g));
+  if (S.light) { $('lt-clock').textContent = `${DayNight.fmt(rig.o.time)} · ${day > 0.6 ? 'day' : day > 0.15 ? 'twilight' : 'night'}`; if (rig.o.cycle) $('lt-time').value = rig.o.time; }
+  view.update(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+const now = () => performance.now();
+let pawnMsg = '';
+function statusPawn(m) { if (m === pawnMsg) return; pawnMsg = m; const el = $('pawnline'); el.textContent = m; el.hidden = !m; }
+function start(data) {
+  if (data?.world) { world.load(data.world); Object.assign(S, data.S || {}); if (data.cam) Object.assign(cam, data.cam, { t: new THREE.Vector3(...data.cam.t) }); }
+  else { buildSeed(world); world.load(world.serialize()); }
+  S.gen ||= { theme: 'tenement', size: [16, 12], floors: 1, seed: 1, markers: true }; view.setMarkers(world.markers, S.gen.markers);
+  placeTrees(); pawn.timeScale = S.pawnSpeed;
+  if (data?.light) rig.set(data.light);
+  renderUI(); renderLight(); resize(); updateCam(); status(HINT[S.tool]);
+  requestAnimationFrame(frame);
+  window.__grid = { rig, renderLight, world, generateAt, genSite, view, pawn, pawnView, S, cam, togglePawn, buildCells, toggleFP, player, fp, keys, preview, commit, startDrag, moveDrag, endDrag, setTool, camera };
+}
+window.claude?.hot?.snapshot?.(() => ({ world: world.serialize(), light: { ...rig.o }, S: { ...S }, cam: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, t: cam.t.toArray() } }));
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
