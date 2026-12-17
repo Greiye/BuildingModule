@@ -2,6 +2,7 @@
 // terrain mesh, procedural decorations, Sims cutaway, integrity colours, ghosts, pawn blueprints,
 // collapse debris. THREE is injected, so it works with any r12x+ build.
 import { CELL, K, unK, unEK, supportColor, LAYERS } from '../../core/BuildWorld.js';
+import { buildDevice } from './deviceMeshes.js';
 
 export class ThreeBuildAdapter {
   constructor({ THREE, scene, world }) {
@@ -109,7 +110,7 @@ export class ThreeBuildAdapter {
     const w = this.world;
     for (const [k, g] of this.pieceGroups) {
       const p = w.pieces.get(k); if (!p) continue;
-      const m = this.integrity ? this._colorMat(supportColor(w.ratio(k), w.grounded(k))) : this._pieceMat(p.m);
+      const m = this.overlay ? this._colorMat(this.overlay(k)) : this.integrity ? this._colorMat(supportColor(w.ratio(k), w.grounded(k))) : this._pieceMat(p.m);
       g.traverse(o => { if (o.isMesh) o.material = m; });
       g.visible = !this.hiddenAt(p.obb.c.x, p.obb.c.y, p.obb.c.z);
     }
@@ -254,6 +255,8 @@ export class ThreeBuildAdapter {
 
   // ---------- state ----------
   setIntegrity(on) { this.integrity = on; this.dirty = true; }
+  /** overlay(key) → css colour for every block / wall / piece (power view), or null for normal colours. */
+  setOverlay(fn) { this.overlay = fn || null; this.dirty = true; }
   setCutaway(mode, focus, yaw) {
     const c = this.cut, moved = Math.abs(c.yaw - yaw) > 0.04 || Math.hypot(c.x - focus.x, c.y - focus.y, c.z - focus.z) > 0.2;
     if (c.mode !== mode || (mode !== 'up' && moved)) { Object.assign(c, { mode, x: focus.x, y: focus.y, z: focus.z, yaw }); this.dirty = true; this.decorDirty = true; }
@@ -299,9 +302,10 @@ export class ThreeBuildAdapter {
       const [x, y, z] = unK(k);
       const px = (x + 0.5) * CELL, py = (y + 0.5) * CELL, pz = (z + 0.5) * CELL;
       const sc = this.hiddenAt(px, py, pz) ? 0 : 1;
-      if (this.integrity) c.setStyle(supportColor(w.ratio(k), w.grounded(k)));
+      if (this.overlay) c.setStyle(this.overlay(k));
+      else if (this.integrity) c.setStyle(supportColor(w.ratio(k), w.grounded(k)));
       else c.setStyle(cell.p || w.mats[cell.m].color);
-      const hp = w.hp.get(k); if (hp != null && !this.integrity) c.multiplyScalar(0.55 + 0.45 * hp / w.mats[cell.m].hp);
+      const hp = w.hp.get(k); if (hp != null && !this.integrity && !this.overlay) c.multiplyScalar(0.55 + 0.45 * hp / w.mats[cell.m].hp);
       const put = (key, x2, z2, rot) => { const im = fill[key]; m4.compose(v.set(x2, py, z2), rot, s.setScalar(sc)); im.setMatrixAt(im.count, m4); im.setColorAt(im.count++, c); };
       if (cell.s !== 'thin') { put('full:' + cell.m, px, pz, qi); continue; }
       put('post:' + cell.m, px, pz, qi);
@@ -309,9 +313,10 @@ export class ThreeBuildAdapter {
     }
     const tq = w.thin / 4;
     const tint = (k, c, paint) => {
-      if (this.integrity) this.c.setStyle(supportColor(w.ratio(k), w.grounded(k)));
+      if (this.overlay) this.c.setStyle(this.overlay(k));
+      else if (this.integrity) this.c.setStyle(supportColor(w.ratio(k), w.grounded(k)));
       else this.c.setStyle(paint || w.mats[c.m].color);
-      const hp = w.hp.get(k); if (hp != null && !this.integrity) this.c.multiplyScalar(0.55 + 0.45 * hp / w.mats[c.m].hp);
+      const hp = w.hp.get(k); if (hp != null && !this.integrity && !this.overlay) this.c.multiplyScalar(0.55 + 0.45 * hp / w.mats[c.m].hp);
     };
     const putW = (key, px, py, pz, rot, sc) => { const im = fill[key]; m4.compose(v.set(px, py, pz), rot, s.setScalar(sc)); im.setMatrixAt(im.count, m4); im.setColorAt(im.count++, c); };
     for (const [k, cw] of w.walls) {
@@ -391,13 +396,16 @@ export class ThreeBuildAdapter {
   makeDecor(type, override) {
     const T = this.T, g = new T.Group(), def = this.world.decorDefs[type];
     const cache = this._mc ||= {};
-    const M = (color, glow) => override || (cache[color + (glow || '')] ||= Object.assign(new T.MeshStandardMaterial({ color, roughness: 0.85, emissive: glow ? new T.Color(glow) : undefined, emissiveIntensity: glow ? 1.4 * this.glowMul : 0 }), { userData: { glow: !!glow } }));
+    // electric lights get their own glow material per device, so power can dim them one by one
+    const M = (color, glow) => override || (def.elec && glow ? Object.assign(new T.MeshStandardMaterial({ color, roughness: 0.6, emissive: new T.Color(glow), emissiveIntensity: 0 }), { userData: { elecGlow: true } })
+      : (cache[color + (glow || '')] ||= Object.assign(new T.MeshStandardMaterial({ color, roughness: 0.85, ...(glow ? { emissive: new T.Color(glow), emissiveIntensity: 1.4 * this.glowMul } : {}) }), { userData: { glow: !!glow } })));
     const box = (w, h, d, x, y, z, col, glow) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), M(col, glow)); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; g.add(m); return m; };
     const cyl = (r1, r2, h, x, y, z, col, glow, seg = 10) => { const m = new T.Mesh(new T.CylinderGeometry(r1, r2, h, seg), M(col, glow)); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
     const cone = (r, h, x, y, z, col, glow) => { const m = new T.Mesh(new T.ConeGeometry(r, h, 7), M(col, glow)); m.position.set(x, y, z); g.add(m); return m; };
     const W = (def.fp?.[0] || 1) * CELL, D = (def.fp?.[1] || 1) * CELL;
     const wood = '#7a5232', dark = '#4b3220', iron = '#3d4047', flame = '#ffb347', cloth = '#2f8f86';
     const legs = (w, d, h, t, col) => { for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(t, h, t, sx * (w / 2 - t), h / 2, sz * (d / 2 - t), col); };
+    if (def.elec) { buildDevice(type, { T, g, def, W, D, M, box, cyl, cone, override }); return g; }
     switch (type) {
       case 'table': box(W - 0.04, 0.06, D - 0.04, 0, def.h - 0.03, 0, wood); legs(W - 0.1, D - 0.1, def.h - 0.06, 0.07, dark); break;
       case 'chair': box(0.4, 0.05, 0.4, 0, 0.45, 0, wood); legs(0.38, 0.38, 0.45, 0.05, dark); box(0.4, 0.5, 0.05, 0, 0.72, -0.18, wood); break;
@@ -437,6 +445,7 @@ export class ThreeBuildAdapter {
     const out = [], up = { floor: 0.55, wall: 0.25, ceiling: -0.4, surface: 0.22 };
     for (const d of this.world.decor.values()) {
       const def = this.world.decorDefs[d.type]; if (!def.glow) continue;
+      if (def.elec && !(this.lightOn?.(d.id) ?? true)) continue;
       const g = this.decorGroups.get(d.id); if (g && !g.visible) continue;
       out.push({ x: d.pos.x + Math.sin(d.yaw) * (def.rule === 'wall' ? 0.25 : 0), y: d.pos.y + up[def.rule], z: d.pos.z + Math.cos(d.yaw) * (def.rule === 'wall' ? 0.25 : 0), color: def.glow });
     }

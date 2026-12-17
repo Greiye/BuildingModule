@@ -1,7 +1,7 @@
 {
   "name": "building-module",
-  "version": "0.3.1",
-  "description": "One engine-agnostic building core: Sims edge walls + decorations, Enshrouded blocks + materials, Valheim pieces + structural integrity, terrain landscaping, and a pawn builder. three.js adapters included.",
+  "version": "0.4.0",
+  "description": "One engine-agnostic building core: Sims edge walls + decorations, Enshrouded blocks + materials, Valheim pieces + structural integrity, terrain landscaping, electrical systems, and a pawn builder. three.js adapters included.",
   "type": "module",
   "main": "core/BuildWorld.js",
   "exports": {
@@ -10,7 +10,10 @@
     "./three": "./adapters/three/ThreeBuildAdapter.js",
     "./three/pawn": "./adapters/three/ThreePawn.js",
     "./three/daynight": "./adapters/three/DayNight.js",
-    "./interior": "./core/InteriorGen.js"
+    "./interior": "./core/InteriorGen.js",
+    "./electric": "./core/Electric.js",
+    "./power-runtime": "./core/PowerRuntime.js",
+    "./three/electric": "./adapters/three/ThreeElectric.js"
   },
   "scripts": {
     "test": "node --test tests/*.test.mjs",

@@ -5,7 +5,7 @@
 //   • editable terrain (landscaping) that grounds everything
 // All of it shares ONE support graph (Valheim structural integrity + collapse), one undo stack
 // and one save format. No engine or DOM dependencies.
-import { CELL, MATERIALS, STAMPS, DECOR, PIECES, pieceCost } from './catalog.js';
+import { CELL, MATERIALS, STAMPS, DECOR, PIECES, pieceCost, WIRE_PRICE } from './catalog.js';
 import { V, add, sub, vec, basis, apply, corners, resize, overlap, len, dist } from './math.js';
 import { Terrain, LAYERS } from './Terrain.js';
 
@@ -82,6 +82,8 @@ export class BuildWorld {
     this.decor = new Map(); this.occ = new Map();
     this.nextDecor = 1; this.nextPiece = 1;
     this.markers = [];        // gameplay data from generators: { kind, x, y, z, building, room? }
+    this.wires = new Map();   // K of the air cell a wire runs through → { h: host key | 'ground', n: [nx,ny,nz] (host → wire) }
+    this.power = null;        // set by core/Electric.js PowerGrid
     this.undoStack = []; this.redoStack = []; this.rec = null;
     this.handlers = {};
     this._g = new Map();
@@ -253,6 +255,7 @@ export class BuildWorld {
     if (!add.length) return { valid: false, reason: 'Space is already filled', add, cost, order: [] };
     const edgeBlocked = k => { const [x, y, z, a] = unEK(k), d1 = this.occ.get(a === 0 ? K(x, y, z - 1) : K(x - 1, y, z)), d2 = this.occ.get(K(x, y, z)); return d1 != null && d1 === d2; };
     if (add.some(k => (k >= 0 ? this.occ.has(k) : edgeBlocked(k)))) return { valid: false, reason: 'Blocked by decoration', add, cost, order: [] };
+    if (this.wires.size && add.some(k => k >= 0 && this.wires.has(k))) return { valid: false, reason: 'Blocked by a wire', add, cost, order: [] };
     if (this.pieces.size) for (const k of add) {
       const b = this.boxOf(k), so = shrink(boxObb(b));
       for (const q of this.piecesNear({ min: V(b[0], b[1], b[2]), max: V(b[3], b[4], b[5]) })) if (overlap(so, shrink(this.pieces.get(q).obb))) return { valid: false, reason: 'Blocked by a piece', add, cost, order: [] };
@@ -277,7 +280,12 @@ export class BuildWorld {
   }
 
   // ================= transactions =================
-  _begin(kind, group = null) { this.rec = { kind, group, cells: new Map(), terrain: new Map(), decor: [], collapsed: [], fell: [] }; }
+  _begin(kind, group = null) { this.rec = { kind, group, cells: new Map(), terrain: new Map(), decor: [], collapsed: [], fell: [], wires: new Map(), cut: [] }; }
+  _setWire(k, v) {
+    const r = this.rec, prev = this.wires.get(k) ?? null;
+    if (r) { const e = r.wires.get(k); if (e) e[1] = v; else r.wires.set(k, [prev, v]); }
+    if (v) this.wires.set(k, v); else this.wires.delete(k);
+  }
   _set(k, v) {
     const r = this.rec, prev = this.node(k) ?? null;
     if (r) { const e = r.cells.get(k); if (e) e[1] = v; else r.cells.set(k, [prev && isP(k) ? this._pieceData(prev) : prev, v]); }
@@ -290,12 +298,13 @@ export class BuildWorld {
   }
   _commit() {
     const r = this.rec; this.rec = null;
-    if (r.cells.size || r.decor.length || r.terrain.size) {
+    if (r.cells.size || r.decor.length || r.terrain.size || r.wires.size) {
       const last = this.undoStack.at(-1);
       if (r.group != null && last && last.group === r.group) {          // merge strokes / pawn jobs into one undo step
         for (const [k, e] of r.cells) { const l = last.cells.get(k); if (l) l[1] = e[1]; else last.cells.set(k, e); }
         for (const [k, e] of r.terrain) { const l = last.terrain.get(k); if (l) l[1] = e[1]; else last.terrain.set(k, e); }
-        last.decor.push(...r.decor); last.collapsed.push(...r.collapsed); last.fell.push(...r.fell);
+        for (const [k, e] of r.wires) { const l = last.wires.get(k); if (l) l[1] = e[1]; else last.wires.set(k, e); }
+        last.decor.push(...r.decor); last.collapsed.push(...r.collapsed); last.fell.push(...r.fell); last.cut.push(...r.cut);
       } else { this.undoStack.push(r); if (this.undoStack.length > 200) this.undoStack.shift(); }
       this.redoStack.length = 0;
     }
@@ -316,6 +325,7 @@ export class BuildWorld {
       }
     }
     this._decorCheck();
+    this._wireCheck();
   }
 
   // ================= cell / wall edits =================
@@ -554,6 +564,73 @@ export class BuildWorld {
     }
   }
 
+  // ================= wiring (see core/Electric.js for the power solver) =================
+  /** What a wire in air cell c = [x,y,z] lies on, looking back along its normal n: a block, an edge wall,
+      a piece, or the ground. Returns a node key, 'ground' or null. */
+  wireHost([x, y, z], n) {
+    const [nx, ny, nz] = n;
+    const bk = K(x - nx, y - ny, z - nz); if (this.cells.has(bk)) return bk;
+    if (nx) { const ek = EK(nx > 0 ? x : x + 1, y, z, 1); if (this.walls.has(ek)) return ek; }
+    if (nz) { const ek = EK(x, y, nz > 0 ? z : z + 1, 0); if (this.walls.has(ek)) return ek; }
+    if (ny > 0) { const T = this.terrain, top = T.heightAt((x + 0.5) * CELL, (z + 0.5) * CELL); if (Math.abs(y * CELL - top) < CELL * 0.75) return 'ground'; }
+    if (this.pieces.size) {   // a thin probe just behind the face
+      const c = [(x + 0.5 - nx * 0.5) * CELL, (y + 0.5 - ny * 0.5) * CELL, (z + 0.5 - nz * 0.5) * CELL], e = 0.04;
+      const ob = boxObb([c[0] - e, c[1] - e, c[2] - e, c[0] + e, c[1] + e, c[2] + e]);
+      for (const q of this.piecesNear({ min: V(c[0] - e, c[1] - e, c[2] - e), max: V(c[0] + e, c[1] + e, c[2] + e) })) if (overlap(ob, fatten(this.pieces.get(q).obb))) return q;
+    }
+    return null;
+  }
+  /** Straight run of wire cells from a to b on the face plane whose normal is n (dominant in-plane axis). */
+  wireLine(a, b, n) {
+    const ax = [0, 1, 2].filter(i => !n[i]), d = ax.map(i => Math.abs(b[i] - a[i])), i = ax[d[0] >= d[1] ? 0 : 1];
+    const lo = Math.min(a[i], b[i]), hi = Math.max(a[i], b[i]), out = [];
+    for (let v = lo; v <= hi; v++) { const c = [...a]; c[i] = v; out.push(c); }
+    return out;
+  }
+  /** Validate wire cells on the face with normal n. Cells that already carry wire are skipped. */
+  wirePreview(cells, n) {
+    const add = [], seen = new Set();
+    for (const c of cells) {
+      const k = K(...c); if (seen.has(k) || this.wires.has(k)) continue; seen.add(k);
+      if (this.cells.has(k)) return { valid: false, reason: 'Wire needs open space', add, cost: 0 };
+      const h = this.wireHost(c, n); if (h == null) return { valid: false, reason: 'Wire needs a floor, wall or ceiling to run on', add, cost: 0 };
+      add.push({ c, h, n: [...n] });
+    }
+    if (!add.length) return { valid: false, reason: 'Already wired', add, cost: 0 };
+    return { valid: true, reason: null, add, cost: add.length * WIRE_PRICE };
+  }
+  placeWires(pv, { group = null } = {}) {
+    if (!pv?.valid) return null;
+    const ok = pv.add.filter(w => !this.cells.has(K(...w.c)) && !this.wires.has(K(...w.c)) && (w.h === 'ground' || this.has(w.h)));
+    if (!ok.length) return null;
+    this._begin('wire', group);
+    for (const w of ok) this._setWire(K(...w.c), { h: w.h, n: [...w.n] });
+    return this._commit();
+  }
+  removeWires(cells) {
+    this._begin('wire-remove');
+    for (const c of cells) { const k = K(...c); if (this.wires.has(k)) this._setWire(k, null); }
+    return this._commit();
+  }
+  /** Run cable inside blocks / edge walls (Sims-style, no visible wire). on = false strips it. */
+  setWired(items, on = true, { group = null } = {}) {
+    this._begin(on ? 'wired' : 'unwired', group);
+    for (const it of items) {
+      const k = keyOf(it), c = this.node(k); if (!c || isP(k) || !!c.e === !!on) continue;
+      const v = { ...c }; if (on) v.e = 1; else delete v.e; this._set(k, v);
+    }
+    return this._commit();
+  }
+  /** Wires whose host is gone (collapse, carve, dug-out ground) or whose cell was filled drop out. */
+  _wireCheck() {
+    if (!this.wires.size) return;
+    for (const [k, w] of [...this.wires]) {
+      const gone = this.cells.has(k) || (w.h === 'ground' ? this.wireHost(unK(k), w.n) == null : !this.has(w.h));
+      if (!gone) continue;
+      if (this.rec) { this._setWire(k, null); this.rec.cut.push({ k, ...w }); } else this.wires.delete(k);
+    }
+  }
+
   // ================= terrain =================
   /** Landscaping brush; strokes sharing `group` merge into one undo step. Structures lose ground → collapse. */
   sculpt(opts, { group = null } = {}) {
@@ -571,8 +648,9 @@ export class BuildWorld {
     for (const [id, [b, a]] of rec.terrain) { const v = forward ? a : b; this.terrain.set(id, v[0], v[1]); }
     const ops = forward ? rec.decor : [...rec.decor].reverse();
     for (const { op, d } of ops) ((op === 'add') === forward) ? this._addDecor(d) : this._removeDecor(d);
+    for (const [k, [b, a]] of rec.wires || []) { const v = forward ? a : b; if (v) this.wires.set(k, v); else this.wires.delete(k); }
     this._recompute();
-    this.emit('change', { kind: forward ? 'redo' : 'undo', cells: rec.cells, terrain: rec.terrain, decor: [], collapsed: [], fell: [] });
+    this.emit('change', { kind: forward ? 'redo' : 'undo', cells: rec.cells, terrain: rec.terrain, decor: [], collapsed: [], fell: [], wires: rec.wires || new Map(), cut: [] });
   }
   undo() { const r = this.undoStack.pop(); if (!r) return false; this._apply(r, false); this.redoStack.push(r); return true; }
   redo() { const r = this.redoStack.pop(); if (!r) return false; this._apply(r, true); this.undoStack.push(r); return true; }
@@ -631,7 +709,8 @@ export class BuildWorld {
     const f = v => Math.floor(v / CELL), e = 1e-6, h = this.thin / 2;
     const x0 = f(min.x), x1 = f(max.x - e), y0 = f(min.y), y1 = f(max.y - e), z0 = f(min.z), z1 = f(max.z - e);
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
-      const k = K(x, y, z); if (this.cells.has(k) || (decor && this.occ.has(k))) return true;
+      const k = K(x, y, z); if (this.cells.has(k)) return true;
+      if (decor) { const id = this.occ.get(k); if (id != null && !this.decor.get(id)?.open) return true; }
     }
     for (let y = y0; y <= y1; y++) {
       for (let z = Math.ceil((min.z - h) / CELL); z <= Math.floor((max.z + h) / CELL); z++) for (let x = x0; x <= x1; x++) if (this.walls.has(EK(x, y, z, 0))) return true;
@@ -647,7 +726,9 @@ export class BuildWorld {
     const byMat = {}; let cost = 0;
     for (const [k, c] of this.nodes()) { byMat[c.m] = (byMat[c.m] || 0) + 1; cost += isP(k) ? pieceCost(this.pieceDefs[c.defId], this.mats[c.m]) : this.mats[c.m].price; }
     for (const d of this.decor.values()) cost += this.decorDefs[d.type].price;
-    return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, byMat, cost };
+    let wired = 0; for (const [, c] of this.nodes()) if (c.e) wired++;
+    cost += (this.wires.size + wired) * WIRE_PRICE;
+    return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost };
   }
 
   // ================= persistence =================
@@ -657,10 +738,16 @@ export class BuildWorld {
     for (const [k, c] of this.cells) { const e = [...unK(k), idx[c.m]]; if (c.p || c.s) e.push(c.p || 0); if (c.s) e.push(c.s); cells.push(e); }
     for (const [k, c] of this.walls) { const e = [...unEK(k), idx[c.m]]; if (c.p0 || c.p1) e.push(c.p0 || 0, c.p1 || 0); walls.push(e); }
     for (const [k, p] of this.pieces) pieces.push([+k.slice(1), p.defId, idx[p.m], r4(p.pos.x), r4(p.pos.y), r4(p.pos.z), r4(p.yaw)]);
-    return { format: 'build-world', version: 3, cell: CELL, thin: this.thin, mats, cells, walls, pieces, decor: [...this.decor.values()], markers: this.markers, terrain: terrain ? this.terrain.serialize() : undefined };
+    // electrical layers are optional fields, so version-3 readers (Iron Sparrow) still load the file
+    const wired = [], wires = [];
+    for (const [k, c] of this.cells) if (c.e) wired.push(unK(k));
+    for (const [k, c] of this.walls) if (c.e) wired.push(unEK(k));
+    for (const [k, v] of this.wires) wires.push([...unK(k), v.h === 'ground' ? 0 : unKey(v.h), ...v.n]);
+    const elec = wires.length || wired.length ? { wires, wired } : {};
+    return { format: 'build-world', version: 3, cell: CELL, thin: this.thin, mats, cells, walls, pieces, decor: [...this.decor.values()], markers: this.markers, ...elec, terrain: terrain ? this.terrain.serialize() : undefined };
   }
   clear() {
-    this.cells.clear(); this.walls.clear(); this.pieces.clear(); this.pgrid.clear(); this.hp.clear(); this.decor.clear(); this.occ.clear();
+    this.cells.clear(); this.walls.clear(); this.pieces.clear(); this.pgrid.clear(); this.hp.clear(); this.decor.clear(); this.occ.clear(); this.wires.clear();
     this.undoStack.length = this.redoStack.length = 0; this.markers = [];
   }
   load(data) {
@@ -671,6 +758,8 @@ export class BuildWorld {
     for (const [x, y, z, a, i, p0, p1] of data?.walls || []) if (this.mats[mats[i]]) this.walls.set(EK(x, y, z, a), { m: mats[i], p0: p0 || null, p1: p1 || null });
     for (const [id, defId, i, x, y, z, yaw] of data?.pieces || []) if (this.pieceDefs[defId] && this.mats[mats[i]]) this._linkPiece(PK(id), { defId, m: mats[i], pos: { x, y, z }, yaw });
     for (const d of data?.decor || []) if (this.decorDefs[d.type]) this._addDecor({ ...d });
+    for (const it of data?.wired || []) { const c = this.node(keyOf(it)); if (c) c.e = 1; }
+    for (const [x, y, z, h, nx, ny, nz] of data?.wires || []) this.wires.set(K(x, y, z), { h: h === 0 ? 'ground' : keyOf(h), n: [nx, ny, nz] });
     this.markers = (data?.markers || []).map(m => ({ ...m }));
     this._begin('load'); this._settle(); const r = this.rec; this.rec = null;
     this.emit('change', { ...r, kind: 'load', terrainAll: true });

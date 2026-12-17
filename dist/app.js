@@ -44,8 +44,29 @@
     candle: { name: "Candle", rule: "surface", r: 0.05, h: 0.2, price: 3, glow: "#ffcf6b" },
     mug: { name: "Mug", rule: "surface", r: 0.06, h: 0.12, price: 2 },
     books: { name: "Books", rule: "surface", r: 0.13, h: 0.15, price: 6 },
-    pot: { name: "Small plant", rule: "surface", r: 0.1, h: 0.3, price: 5 }
+    pot: { name: "Small plant", rule: "surface", r: 0.1, h: 0.3, price: 5 },
+    ...ELECTRIC_DECOR()
   };
+  var WIRE_PRICE = 1;
+  function ELECTRIC_DECOR() {
+    const e = (name, rule, extra, elec) => ({ name, rule, ...extra, elec });
+    return {
+      generator: e("Generator", "floor", { fp: [2, 2], h: 1, price: 150 }, { type: "source", watts: 2e3, toggle: true }),
+      solar: e("Solar panel", "floor", { fp: [2, 2], h: 0.45, price: 120 }, { type: "solar", watts: 600 }),
+      battery: e("Battery bank", "floor", { fp: [1, 1], h: 0.9, price: 110 }, { type: "battery", capacity: 6e5, rate: 1e3 }),
+      mains: e("Mains hookup", "wall", { h: 0.4, price: 60 }, { type: "mains", watts: 5e3 }),
+      switch: e("Light switch", "wall", { h: 0.12, price: 8 }, { type: "switch", toggle: true }),
+      button: e("Push button", "wall", { h: 0.12, price: 10 }, { type: "button", hold: 6 }),
+      breaker: e("Breaker", "wall", { h: 0.35, price: 30 }, { type: "breaker", rating: 1500, toggle: true }),
+      junction: e("Junction box", "wall", { h: 0.15, price: 5 }, { type: "junction" }),
+      lamp: e("Ceiling lamp", "ceiling", { h: 0.45, price: 25, glow: "#fff1c8" }, { type: "load", watts: 60, light: true, toggle: true }),
+      walllamp: e("Wall lamp", "wall", { h: 0.25, price: 20, glow: "#ffe7b0" }, { type: "load", watts: 40, light: true, toggle: true }),
+      floodlight: e("Floodlight", "floor", { fp: [1, 1], h: 1.3, price: 45, glow: "#f4f8ff" }, { type: "load", watts: 300, light: true, toggle: true }),
+      shutter: e("Shutter door", "floor", { fp: [2, 1], h: 2, price: 70 }, { type: "load", watts: 40, door: true }),
+      chargepad: e("Drone charger", "floor", { fp: [3, 3], h: 0.15, price: 140, glow: "#3de0ff" }, { type: "load", watts: 800, tag: "charger", toggle: true }),
+      terminal: e("Terminal", "floor", { fp: [1, 1], h: 1.2, price: 90, glow: "#3de0ff" }, { type: "load", watts: 150, tag: "terminal", toggle: true })
+    };
+  }
   var T = 0.2;
   var grid = (xs, ys, zs) => xs.flatMap((x) => ys.flatMap((y) => zs.map((z) => [x, y, z])));
   var floor = (name, w, d, cost) => ({
@@ -352,6 +373,8 @@
       this.nextDecor = 1;
       this.nextPiece = 1;
       this.markers = [];
+      this.wires = /* @__PURE__ */ new Map();
+      this.power = null;
       this.undoStack = [];
       this.redoStack = [];
       this.rec = null;
@@ -572,6 +595,7 @@
         return d1 != null && d1 === d2;
       };
       if (add2.some((k) => k >= 0 ? this.occ.has(k) : edgeBlocked(k))) return { valid: false, reason: "Blocked by decoration", add: add2, cost, order: [] };
+      if (this.wires.size && add2.some((k) => k >= 0 && this.wires.has(k))) return { valid: false, reason: "Blocked by a wire", add: add2, cost, order: [] };
       if (this.pieces.size) for (const k of add2) {
         const b = this.boxOf(k), so = shrink(boxObb(b));
         for (const q of this.piecesNear({ min: V(b[0], b[1], b[2]), max: V(b[3], b[4], b[5]) })) if (overlap(so, shrink(this.pieces.get(q).obb))) return { valid: false, reason: "Blocked by a piece", add: add2, cost, order: [] };
@@ -605,7 +629,17 @@
     }
     // ================= transactions =================
     _begin(kind, group = null) {
-      this.rec = { kind, group, cells: /* @__PURE__ */ new Map(), terrain: /* @__PURE__ */ new Map(), decor: [], collapsed: [], fell: [] };
+      this.rec = { kind, group, cells: /* @__PURE__ */ new Map(), terrain: /* @__PURE__ */ new Map(), decor: [], collapsed: [], fell: [], wires: /* @__PURE__ */ new Map(), cut: [] };
+    }
+    _setWire(k, v) {
+      const r = this.rec, prev = this.wires.get(k) ?? null;
+      if (r) {
+        const e = r.wires.get(k);
+        if (e) e[1] = v;
+        else r.wires.set(k, [prev, v]);
+      }
+      if (v) this.wires.set(k, v);
+      else this.wires.delete(k);
     }
     _set(k, v) {
       const r = this.rec, prev = this.node(k) ?? null;
@@ -636,7 +670,7 @@
     _commit() {
       const r = this.rec;
       this.rec = null;
-      if (r.cells.size || r.decor.length || r.terrain.size) {
+      if (r.cells.size || r.decor.length || r.terrain.size || r.wires.size) {
         const last = this.undoStack.at(-1);
         if (r.group != null && last && last.group === r.group) {
           for (const [k, e] of r.cells) {
@@ -649,9 +683,15 @@
             if (l) l[1] = e[1];
             else last.terrain.set(k, e);
           }
+          for (const [k, e] of r.wires) {
+            const l = last.wires.get(k);
+            if (l) l[1] = e[1];
+            else last.wires.set(k, e);
+          }
           last.decor.push(...r.decor);
           last.collapsed.push(...r.collapsed);
           last.fell.push(...r.fell);
+          last.cut.push(...r.cut);
         } else {
           this.undoStack.push(r);
           if (this.undoStack.length > 200) this.undoStack.shift();
@@ -675,6 +715,7 @@
         }
       }
       this._decorCheck();
+      this._wireCheck();
     }
     // ================= cell / wall edits =================
     place(items, m, shape, { group = null } = {}) {
@@ -998,6 +1039,99 @@
         }
       }
     }
+    // ================= wiring (see core/Electric.js for the power solver) =================
+    /** What a wire in air cell c = [x,y,z] lies on, looking back along its normal n: a block, an edge wall,
+        a piece, or the ground. Returns a node key, 'ground' or null. */
+    wireHost([x, y, z], n) {
+      const [nx, ny, nz] = n;
+      const bk = K(x - nx, y - ny, z - nz);
+      if (this.cells.has(bk)) return bk;
+      if (nx) {
+        const ek = EK(nx > 0 ? x : x + 1, y, z, 1);
+        if (this.walls.has(ek)) return ek;
+      }
+      if (nz) {
+        const ek = EK(x, y, nz > 0 ? z : z + 1, 0);
+        if (this.walls.has(ek)) return ek;
+      }
+      if (ny > 0) {
+        const T2 = this.terrain, top = T2.heightAt((x + 0.5) * CELL, (z + 0.5) * CELL);
+        if (Math.abs(y * CELL - top) < CELL * 0.75) return "ground";
+      }
+      if (this.pieces.size) {
+        const c = [(x + 0.5 - nx * 0.5) * CELL, (y + 0.5 - ny * 0.5) * CELL, (z + 0.5 - nz * 0.5) * CELL], e = 0.04;
+        const ob = boxObb([c[0] - e, c[1] - e, c[2] - e, c[0] + e, c[1] + e, c[2] + e]);
+        for (const q of this.piecesNear({ min: V(c[0] - e, c[1] - e, c[2] - e), max: V(c[0] + e, c[1] + e, c[2] + e) })) if (overlap(ob, fatten(this.pieces.get(q).obb))) return q;
+      }
+      return null;
+    }
+    /** Straight run of wire cells from a to b on the face plane whose normal is n (dominant in-plane axis). */
+    wireLine(a, b, n) {
+      const ax = [0, 1, 2].filter((i2) => !n[i2]), d = ax.map((i2) => Math.abs(b[i2] - a[i2])), i = ax[d[0] >= d[1] ? 0 : 1];
+      const lo = Math.min(a[i], b[i]), hi = Math.max(a[i], b[i]), out = [];
+      for (let v = lo; v <= hi; v++) {
+        const c = [...a];
+        c[i] = v;
+        out.push(c);
+      }
+      return out;
+    }
+    /** Validate wire cells on the face with normal n. Cells that already carry wire are skipped. */
+    wirePreview(cells, n) {
+      const add2 = [], seen = /* @__PURE__ */ new Set();
+      for (const c of cells) {
+        const k = K(...c);
+        if (seen.has(k) || this.wires.has(k)) continue;
+        seen.add(k);
+        if (this.cells.has(k)) return { valid: false, reason: "Wire needs open space", add: add2, cost: 0 };
+        const h = this.wireHost(c, n);
+        if (h == null) return { valid: false, reason: "Wire needs a floor, wall or ceiling to run on", add: add2, cost: 0 };
+        add2.push({ c, h, n: [...n] });
+      }
+      if (!add2.length) return { valid: false, reason: "Already wired", add: add2, cost: 0 };
+      return { valid: true, reason: null, add: add2, cost: add2.length * WIRE_PRICE };
+    }
+    placeWires(pv, { group = null } = {}) {
+      if (!pv?.valid) return null;
+      const ok = pv.add.filter((w) => !this.cells.has(K(...w.c)) && !this.wires.has(K(...w.c)) && (w.h === "ground" || this.has(w.h)));
+      if (!ok.length) return null;
+      this._begin("wire", group);
+      for (const w of ok) this._setWire(K(...w.c), { h: w.h, n: [...w.n] });
+      return this._commit();
+    }
+    removeWires(cells) {
+      this._begin("wire-remove");
+      for (const c of cells) {
+        const k = K(...c);
+        if (this.wires.has(k)) this._setWire(k, null);
+      }
+      return this._commit();
+    }
+    /** Run cable inside blocks / edge walls (Sims-style, no visible wire). on = false strips it. */
+    setWired(items, on = true, { group = null } = {}) {
+      this._begin(on ? "wired" : "unwired", group);
+      for (const it of items) {
+        const k = keyOf(it), c = this.node(k);
+        if (!c || isP(k) || !!c.e === !!on) continue;
+        const v = { ...c };
+        if (on) v.e = 1;
+        else delete v.e;
+        this._set(k, v);
+      }
+      return this._commit();
+    }
+    /** Wires whose host is gone (collapse, carve, dug-out ground) or whose cell was filled drop out. */
+    _wireCheck() {
+      if (!this.wires.size) return;
+      for (const [k, w] of [...this.wires]) {
+        const gone = this.cells.has(k) || (w.h === "ground" ? this.wireHost(unK(k), w.n) == null : !this.has(w.h));
+        if (!gone) continue;
+        if (this.rec) {
+          this._setWire(k, null);
+          this.rec.cut.push({ k, ...w });
+        } else this.wires.delete(k);
+      }
+    }
     // ================= terrain =================
     /** Landscaping brush; strokes sharing `group` merge into one undo step. Structures lose ground → collapse. */
     sculpt(opts, { group = null } = {}) {
@@ -1017,8 +1151,13 @@
       }
       const ops = forward ? rec.decor : [...rec.decor].reverse();
       for (const { op, d } of ops) op === "add" === forward ? this._addDecor(d) : this._removeDecor(d);
+      for (const [k, [b, a]] of rec.wires || []) {
+        const v = forward ? a : b;
+        if (v) this.wires.set(k, v);
+        else this.wires.delete(k);
+      }
       this._recompute();
-      this.emit("change", { kind: forward ? "redo" : "undo", cells: rec.cells, terrain: rec.terrain, decor: [], collapsed: [], fell: [] });
+      this.emit("change", { kind: forward ? "redo" : "undo", cells: rec.cells, terrain: rec.terrain, decor: [], collapsed: [], fell: [], wires: rec.wires || /* @__PURE__ */ new Map(), cut: [] });
     }
     undo() {
       const r = this.undoStack.pop();
@@ -1112,7 +1251,11 @@
       const x0 = f(min.x), x1 = f(max.x - e), y0 = f(min.y), y1 = f(max.y - e), z0 = f(min.z), z1 = f(max.z - e);
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
         const k = K(x, y, z);
-        if (this.cells.has(k) || decor && this.occ.has(k)) return true;
+        if (this.cells.has(k)) return true;
+        if (decor) {
+          const id = this.occ.get(k);
+          if (id != null && !this.decor.get(id)?.open) return true;
+        }
       }
       for (let y = y0; y <= y1; y++) {
         for (let z = Math.ceil((min.z - h) / CELL); z <= Math.floor((max.z + h) / CELL); z++) for (let x = x0; x <= x1; x++) if (this.walls.has(EK(x, y, z, 0))) return true;
@@ -1132,7 +1275,10 @@
         cost += isP(k) ? pieceCost(this.pieceDefs[c.defId], this.mats[c.m]) : this.mats[c.m].price;
       }
       for (const d of this.decor.values()) cost += this.decorDefs[d.type].price;
-      return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, byMat, cost };
+      let wired = 0;
+      for (const [, c] of this.nodes()) if (c.e) wired++;
+      cost += (this.wires.size + wired) * WIRE_PRICE;
+      return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost };
     }
     // ================= persistence =================
     serialize({ terrain = true } = {}) {
@@ -1150,7 +1296,12 @@
         walls.push(e);
       }
       for (const [k, p] of this.pieces) pieces.push([+k.slice(1), p.defId, idx[p.m], r4(p.pos.x), r4(p.pos.y), r4(p.pos.z), r4(p.yaw)]);
-      return { format: "build-world", version: 3, cell: CELL, thin: this.thin, mats, cells, walls, pieces, decor: [...this.decor.values()], markers: this.markers, terrain: terrain ? this.terrain.serialize() : void 0 };
+      const wired = [], wires = [];
+      for (const [k, c] of this.cells) if (c.e) wired.push(unK(k));
+      for (const [k, c] of this.walls) if (c.e) wired.push(unEK(k));
+      for (const [k, v] of this.wires) wires.push([...unK(k), v.h === "ground" ? 0 : unKey(v.h), ...v.n]);
+      const elec = wires.length || wired.length ? { wires, wired } : {};
+      return { format: "build-world", version: 3, cell: CELL, thin: this.thin, mats, cells, walls, pieces, decor: [...this.decor.values()], markers: this.markers, ...elec, terrain: terrain ? this.terrain.serialize() : void 0 };
     }
     clear() {
       this.cells.clear();
@@ -1160,6 +1311,7 @@
       this.hp.clear();
       this.decor.clear();
       this.occ.clear();
+      this.wires.clear();
       this.undoStack.length = this.redoStack.length = 0;
       this.markers = [];
     }
@@ -1171,6 +1323,11 @@
       for (const [x, y, z, a, i, p0, p1] of data?.walls || []) if (this.mats[mats[i]]) this.walls.set(EK(x, y, z, a), { m: mats[i], p0: p0 || null, p1: p1 || null });
       for (const [id, defId, i, x, y, z, yaw] of data?.pieces || []) if (this.pieceDefs[defId] && this.mats[mats[i]]) this._linkPiece(PK(id), { defId, m: mats[i], pos: { x, y, z }, yaw });
       for (const d of data?.decor || []) if (this.decorDefs[d.type]) this._addDecor({ ...d });
+      for (const it of data?.wired || []) {
+        const c = this.node(keyOf(it));
+        if (c) c.e = 1;
+      }
+      for (const [x, y, z, h, nx, ny, nz] of data?.wires || []) this.wires.set(K(x, y, z), { h: h === 0 ? "ground" : keyOf(h), n: [nx, ny, nz] });
       this.markers = (data?.markers || []).map((m) => ({ ...m }));
       this._begin("load");
       this._settle();
@@ -1241,6 +1398,21 @@
       this.jobs.push({ id: this.nextJob++, label, todo: [{ type: "decor", pv }], total: 1 });
       return pv;
     }
+    /** Queue surface wire (a validated world.wirePreview): laid cell by cell along the run. */
+    enqueueWires(pv, label = "Wiring") {
+      if (!pv?.valid) return pv;
+      this.jobs.push({ id: this.nextJob++, label, todo: pv.add.map((w) => ({ type: "wire", wire: w })), total: pv.add.length });
+      return pv;
+    }
+    /** Queue cable inside blocks / edge walls. */
+    enqueueWired(items, label = "Wiring walls") {
+      const todo = items.filter((it) => {
+        const c = this.world.node(keyOf(it));
+        return c && !c.e;
+      }).map((it) => ({ type: "wired", item: it, key: keyOf(it) }));
+      if (todo.length) this.jobs.push({ id: this.nextJob++, label, todo, total: todo.length });
+      return { valid: todo.length > 0, count: todo.length };
+    }
     /**
      * Queue a pre-planned build (e.g. a generated interior): items in build order, each
      * { type: 'cell', item, m } or { type: 'decor', pv }. One undo group for the whole thing.
@@ -1257,16 +1429,18 @@
     }
     /** Blueprint for renderers: queued cells/edges, pieces, decor, and the item being built. */
     plan() {
-      const cells = [], pieces = [], decor = [];
+      const cells = [], pieces = [], decor = [], wires = [];
       for (const j of this.jobs) for (let i = 0; i < j.todo.length; i++) {
         const t = j.todo[i];
         if (j === this.jobs[0] && i === 0) continue;
         if (t.type === "cell") cells.push(t.item);
         else if (t.type === "piece") pieces.push(t.pv);
+        else if (t.type === "wire") wires.push(t.wire);
+        else if (t.type === "wired") cells.push(t.item);
         else decor.push(t.pv);
       }
       const cur = this.jobs[0]?.todo[0];
-      return { cells, pieces, decor, active: cur ? { ...cur, m: cur.m ?? this.jobs[0].m, progress: this.state === "build" ? this.progress : 0 } : null };
+      return { cells, pieces, decor, wires, active: cur ? { ...cur, m: cur.m ?? this.jobs[0].m, progress: this.state === "build" ? this.progress : 0 } : null };
     }
     /** World point to build at. */
     _target(t) {
@@ -1278,11 +1452,20 @@
         const c = t.pv.obb.c;
         return { x: c.x, y: c.y, z: c.z };
       }
+      if (t.type === "wire") {
+        const [x, y, z] = t.wire.c;
+        return { x: (x + 0.5) * CELL, y: y * CELL, z: (z + 0.5) * CELL };
+      }
+      if (t.type === "wired") {
+        const [x, y, z] = this.world.centre(t.key);
+        return { x, y, z };
+      }
       return { ...t.pv.pos };
     }
     _workTime(t, job) {
       if (t.type === "piece") return 2.4 * (WORK[job.m] ?? 0.4) / 0.35;
       if (t.type === "decor") return 1.4;
+      if (t.type === "wire" || t.type === "wired") return 0.25;
       return WORK[t.m ?? job.m] ?? 0.4;
     }
     /** Standing height under the pawn: highest floor below head height, else terrain. */
@@ -1301,6 +1484,8 @@
           return "retry";
         }
       } else if (t.type === "piece") ok = !!w.placePiece(t.pv, { group });
+      else if (t.type === "wire") ok = !!w.placeWires({ valid: true, add: [t.wire] }, { group });
+      else if (t.type === "wired") ok = !!w.setWired([t.item], true, { group })?.cells.size;
       else {
         let pv = t.pv;
         if (pv.parentScratch != null) pv = { ...pv, host: { decor: job.remap?.get(pv.parentScratch) } };
@@ -1443,6 +1628,180 @@
       return this;
     }
   };
+
+  // adapters/three/deviceMeshes.js
+  function buildDevice(type, { T: T2, g, def, W, D, M, box, cyl, override }) {
+    const steel = "#6b7178", dark = "#2c3036", panel = "#d9d4c7", copper = "#b87333";
+    const led = (x, y, z, r = 0.02) => {
+      const m = new T2.Mesh(new T2.SphereGeometry(r, 8, 6), override || new T2.MeshStandardMaterial({ color: "#333", emissive: new T2.Color("#000"), roughness: 0.4 }));
+      m.position.set(x, y, z);
+      m.userData.part = "led";
+      g.add(m);
+      return m;
+    };
+    const tag = (m, part) => {
+      m.userData.part = part;
+      return m;
+    };
+    switch (type) {
+      case "generator": {
+        box(W - 0.06, 0.08, D - 0.06, 0, 0.04, 0, dark);
+        box(W - 0.2, 0.62, D - 0.3, 0, 0.39, 0, "#5d6b3c");
+        box(W - 0.24, 0.06, D - 0.34, 0, 0.73, 0, "#4d5a31");
+        cyl(0.05, 0.05, 0.42, W / 2 - 0.25, 0.95, -D / 2 + 0.28, dark);
+        const hub = new T2.Group();
+        hub.position.set(-W / 2 + 0.09, 0.4, 0);
+        hub.userData.part = "spin";
+        hub.userData.axis = "x";
+        g.add(hub);
+        for (let i = 0; i < 4; i++) {
+          const b = new T2.Mesh(new T2.BoxGeometry(0.03, 0.34, 0.06), M(steel));
+          b.rotation.x = i * Math.PI / 4;
+          hub.add(b);
+        }
+        box(0.02, 0.4, 0.4, -W / 2 + 0.07, 0.4, 0, dark);
+        led(W / 2 - 0.09, 0.6, D / 2 - 0.16);
+        break;
+      }
+      case "solar": {
+        for (const x of [-0.35, 0.35]) {
+          box(0.05, 0.2, 0.05, x, 0.1, 0.3, steel);
+          box(0.05, 0.42, 0.05, x, 0.21, -0.3, steel);
+        }
+        const p = new T2.Group();
+        p.position.set(0, 0.32, 0);
+        p.rotation.x = -0.32;
+        g.add(p);
+        const add2 = (w, h, d, x, y, z, col) => {
+          const m = new T2.Mesh(new T2.BoxGeometry(w, h, d), M(col));
+          m.position.set(x, y, z);
+          m.castShadow = true;
+          p.add(m);
+        };
+        add2(W - 0.06, 0.04, D - 0.1, 0, 0, 0, "#c8ccd2");
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) add2((W - 0.16) / 3 - 0.02, 0.045, (D - 0.2) / 4 - 0.02, (i - 1) * (W - 0.16) / 3, 2e-3, (j - 1.5) * (D - 0.2) / 4, "#1c2f5c");
+        break;
+      }
+      case "battery": {
+        box(W - 0.08, 0.84, D - 0.12, 0, 0.42, 0, "#2f3a44");
+        box(W - 0.06, 0.05, D - 0.1, 0, 0.86, 0, dark);
+        for (const x of [-0.1, 0.1]) cyl(0.025, 0.025, 0.06, x, 0.91, 0, x < 0 ? "#c43b3b" : dark);
+        box(0.08, 0.62, 0.02, 0, 0.42, D / 2 - 0.055, "#11161b");
+        const gauge = box(0.06, 0.6, 0.02, 0, 0.42, D / 2 - 0.045, "#4cd964", "#4cd964");
+        tag(gauge, "gauge");
+        led(0.13, 0.78, D / 2 - 0.05);
+        break;
+      }
+      case "mains": {
+        box(0.32, 0.4, 0.1, 0, 0, 0.05, "#7d838a");
+        box(0.2, 0.12, 0.02, 0, 0.08, 0.11, "#e9e6dc");
+        cyl(0.03, 0.03, 0.3, 0, -0.32, 0.04, dark);
+        led(0.1, -0.12, 0.105);
+        break;
+      }
+      case "switch": {
+        box(0.09, 0.13, 0.015, 0, 0, 8e-3, panel);
+        const lv = box(0.022, 0.05, 0.03, 0, 0, 0.025, "#f4f1e8");
+        tag(lv, "lever");
+        break;
+      }
+      case "button": {
+        box(0.1, 0.12, 0.02, 0, 0, 0.01, "#e2c541");
+        const b = cyl(0.03, 0.03, 0.03, 0, 0, 0.03, "#c43b3b");
+        b.rotation.x = Math.PI / 2;
+        tag(b, "button");
+        break;
+      }
+      case "breaker": {
+        box(0.26, 0.36, 0.08, 0, 0, 0.04, "#8a9096");
+        box(0.2, 0.22, 0.01, 0, 0.02, 0.085, dark);
+        const lv = box(0.04, 0.09, 0.04, 0, 0.02, 0.1, "#1d1f22");
+        tag(lv, "lever");
+        led(0.08, -0.13, 0.085);
+        break;
+      }
+      case "junction": {
+        box(0.14, 0.14, 0.06, 0, 0, 0.03, "#8a9096");
+        box(0.1, 0.02, 0.065, 0, 0.04, 0.03, dark);
+        break;
+      }
+      case "lamp": {
+        cyl(8e-3, 8e-3, 0.22, 0, -0.11, 0, dark, null, 4);
+        const shade = new T2.Mesh(new T2.ConeGeometry(0.17, 0.14, 14, 1, true), M("#2d3a33"));
+        shade.position.y = -0.27;
+        shade.material.side = T2.DoubleSide;
+        g.add(shade);
+        const bulb = new T2.Mesh(new T2.SphereGeometry(0.06, 10, 8), M("#fff6dd", def.glow));
+        bulb.position.y = -0.34;
+        g.add(bulb);
+        break;
+      }
+      case "walllamp": {
+        box(0.08, 0.12, 0.03, 0, 0, 0.015, "#3a3f45");
+        box(0.02, 0.02, 0.12, 0, 0, 0.08, "#3a3f45");
+        const bulb = new T2.Mesh(new T2.SphereGeometry(0.055, 10, 8), M("#fff6dd", def.glow));
+        bulb.position.set(0, 0.02, 0.16);
+        g.add(bulb);
+        const cap = new T2.Mesh(new T2.CylinderGeometry(0.04, 0.08, 0.06, 12, 1, true), M(copper));
+        cap.position.set(0, 0.08, 0.16);
+        cap.material.side = T2.DoubleSide;
+        g.add(cap);
+        break;
+      }
+      case "floodlight": {
+        box(0.3, 0.05, 0.3, 0, 0.025, 0, dark);
+        cyl(0.03, 0.03, 1.05, 0, 0.55, 0, steel);
+        box(0.32, 0.2, 0.14, 0, 1.15, 0.04, "#3a3f45");
+        box(0.28, 0.16, 0.02, 0, 1.15, 0.115, "#f4f8ff", def.glow);
+        break;
+      }
+      case "shutter": {
+        const H2 = def.h;
+        for (const x of [-1, 1]) box(0.08, H2, 0.14, x * (W / 2 - 0.04), H2 / 2, 0, "#5a6068");
+        box(W, 0.18, 0.2, 0, H2 - 0.09, 0, "#4a5058");
+        const p = new T2.Group();
+        p.userData.part = "panel";
+        p.userData.h = H2 - 0.2;
+        g.add(p);
+        const slat = M("#8d949b");
+        for (let i = 0; i < 9; i++) {
+          const m = new T2.Mesh(new T2.BoxGeometry(W - 0.16, (H2 - 0.2) / 9 - 0.015, 0.04), slat);
+          m.position.y = (i + 0.5) * (H2 - 0.2) / 9;
+          m.castShadow = m.receiveShadow = true;
+          p.add(m);
+        }
+        led(W / 2 - 0.04, H2 - 0.3, 0.08);
+        break;
+      }
+      case "chargepad": {
+        box(W - 0.06, 0.1, D - 0.06, 0, 0.05, 0, "#2b3137");
+        const ring = new T2.Mesh(new T2.TorusGeometry(Math.min(W, D) * 0.33, 0.03, 6, 32), M("#3de0ff", def.glow));
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 0.11;
+        g.add(ring);
+        box(0.5, 0.012, 0.08, 0, 0.106, 0, "#e2c541");
+        box(0.08, 0.012, 0.5, 0, 0.106, 0, "#e2c541");
+        led(W / 2 - 0.12, 0.12, D / 2 - 0.12);
+        break;
+      }
+      case "terminal": {
+        box(0.36, 0.08, 0.3, 0, 0.04, 0, dark);
+        box(0.18, 0.75, 0.16, 0, 0.45, -0.03, "#3a3f45");
+        const head = new T2.Group();
+        head.position.set(0, 0.95, 0);
+        head.rotation.x = -0.45;
+        g.add(head);
+        const hb = new T2.Mesh(new T2.BoxGeometry(0.4, 0.3, 0.06), M("#2c3036"));
+        head.add(hb);
+        const sc = new T2.Mesh(new T2.BoxGeometry(0.34, 0.24, 0.01), M("#0d2630", def.glow));
+        sc.position.z = 0.032;
+        head.add(sc);
+        break;
+      }
+      default:
+        box(W, def.h || 0.5, D, 0, (def.h || 0.5) / 2, 0, "#888");
+    }
+  }
 
   // adapters/three/ThreeBuildAdapter.js
   var ThreeBuildAdapter = class {
@@ -1600,7 +1959,7 @@
       for (const [k, g] of this.pieceGroups) {
         const p = w.pieces.get(k);
         if (!p) continue;
-        const m = this.integrity ? this._colorMat(supportColor(w.ratio(k), w.grounded(k))) : this._pieceMat(p.m);
+        const m = this.overlay ? this._colorMat(this.overlay(k)) : this.integrity ? this._colorMat(supportColor(w.ratio(k), w.grounded(k))) : this._pieceMat(p.m);
         g.traverse((o) => {
           if (o.isMesh) o.material = m;
         });
@@ -1652,9 +2011,9 @@
       while (g.children.length) g.remove(g.children[0]);
       g.visible = visible;
       if (!visible) return;
-      const COL = { "iron-host": "#ff4d4d", loot: "#ffc83d", objective: "#3de0ff", entrance: "#5aff8a" };
+      const COL2 = { "iron-host": "#ff4d4d", loot: "#ffc83d", objective: "#3de0ff", entrance: "#5aff8a" };
       for (const m of list) {
-        const c = COL[m.kind];
+        const c = COL2[m.kind];
         if (!c) continue;
         const mat = this._mkMat[c] || (this._mkMat[c] = new T2.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.85, depthTest: false }));
         const pole2 = new T2.Mesh(this._mkGeo[0], mat), gem = new T2.Mesh(this._mkGeo[1], mat);
@@ -1893,6 +2252,11 @@
       this.integrity = on;
       this.dirty = true;
     }
+    /** overlay(key) → css colour for every block / wall / piece (power view), or null for normal colours. */
+    setOverlay(fn) {
+      this.overlay = fn || null;
+      this.dirty = true;
+    }
     setCutaway(mode, focus, yaw) {
       const c = this.cut, moved = Math.abs(c.yaw - yaw) > 0.04 || Math.hypot(c.x - focus.x, c.y - focus.y, c.z - focus.z) > 0.2;
       if (c.mode !== mode || mode !== "up" && moved) {
@@ -1963,10 +2327,11 @@
         const [x, y, z] = unK(k);
         const px = (x + 0.5) * CELL, py = (y + 0.5) * CELL, pz = (z + 0.5) * CELL;
         const sc = this.hiddenAt(px, py, pz) ? 0 : 1;
-        if (this.integrity) c.setStyle(supportColor(w.ratio(k), w.grounded(k)));
+        if (this.overlay) c.setStyle(this.overlay(k));
+        else if (this.integrity) c.setStyle(supportColor(w.ratio(k), w.grounded(k)));
         else c.setStyle(cell.p || w.mats[cell.m].color);
         const hp = w.hp.get(k);
-        if (hp != null && !this.integrity) c.multiplyScalar(0.55 + 0.45 * hp / w.mats[cell.m].hp);
+        if (hp != null && !this.integrity && !this.overlay) c.multiplyScalar(0.55 + 0.45 * hp / w.mats[cell.m].hp);
         const put = (key, x2, z2, rot) => {
           const im = fill[key];
           m4.compose(v.set(x2, py, z2), rot, s.setScalar(sc));
@@ -1982,10 +2347,11 @@
       }
       const tq = w.thin / 4;
       const tint = (k, c2, paint) => {
-        if (this.integrity) this.c.setStyle(supportColor(w.ratio(k), w.grounded(k)));
+        if (this.overlay) this.c.setStyle(this.overlay(k));
+        else if (this.integrity) this.c.setStyle(supportColor(w.ratio(k), w.grounded(k)));
         else this.c.setStyle(paint || w.mats[c2.m].color);
         const hp = w.hp.get(k);
-        if (hp != null && !this.integrity) this.c.multiplyScalar(0.55 + 0.45 * hp / w.mats[c2.m].hp);
+        if (hp != null && !this.integrity && !this.overlay) this.c.multiplyScalar(0.55 + 0.45 * hp / w.mats[c2.m].hp);
       };
       const putW = (key, px, py, pz, rot, sc) => {
         const im = fill[key];
@@ -2102,7 +2468,7 @@
       const cache = this._mc || (this._mc = {});
       const M = (color, glow) => {
         var _a;
-        return override || (cache[_a = color + (glow || "")] || (cache[_a] = Object.assign(new T2.MeshStandardMaterial({ color, roughness: 0.85, emissive: glow ? new T2.Color(glow) : void 0, emissiveIntensity: glow ? 1.4 * this.glowMul : 0 }), { userData: { glow: !!glow } })));
+        return override || (def.elec && glow ? Object.assign(new T2.MeshStandardMaterial({ color, roughness: 0.6, emissive: new T2.Color(glow), emissiveIntensity: 0 }), { userData: { elecGlow: true } }) : cache[_a = color + (glow || "")] || (cache[_a] = Object.assign(new T2.MeshStandardMaterial({ color, roughness: 0.85, ...glow ? { emissive: new T2.Color(glow), emissiveIntensity: 1.4 * this.glowMul } : {} }), { userData: { glow: !!glow } })));
       };
       const box = (w, h, d, x, y, z, col, glow) => {
         const m = new T2.Mesh(new T2.BoxGeometry(w, h, d), M(col, glow));
@@ -2129,6 +2495,10 @@
       const legs = (w, d, h, t, col) => {
         for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(t, h, t, sx * (w / 2 - t), h / 2, sz * (d / 2 - t), col);
       };
+      if (def.elec) {
+        buildDevice(type, { T: T2, g, def, W, D, M, box, cyl, cone, override });
+        return g;
+      }
       switch (type) {
         case "table":
           box(W - 0.04, 0.06, D - 0.04, 0, def.h - 0.03, 0, wood);
@@ -2264,6 +2634,7 @@
       for (const d of this.world.decor.values()) {
         const def = this.world.decorDefs[d.type];
         if (!def.glow) continue;
+        if (def.elec && !(this.lightOn?.(d.id) ?? true)) continue;
         const g = this.decorGroups.get(d.id);
         if (g && !g.visible) continue;
         out.push({ x: d.pos.x + Math.sin(d.yaw) * (def.rule === "wall" ? 0.25 : 0), y: d.pos.y + up[def.rule], z: d.pos.z + Math.cos(d.yaw) * (def.rule === "wall" ? 0.25 : 0), color: def.glow });
@@ -2553,7 +2924,7 @@
     on("candle", table, 1.35, 2.4);
     on("mug", table, 1.7, 2.7);
     on("books", table, 1.65, 2.25);
-    const wall2 = (type, edge, n) => w.placeDecor(w.decorPreview(type, { edge, cell: [0, 0, 0], normal: n, point: { x: 0, y: 0, z: 0 } }));
+    const wall2 = (type, edge, n2) => w.placeDecor(w.decorPreview(type, { edge, cell: [0, 0, 0], normal: n2, point: { x: 0, y: 0, z: 0 } }));
     wall2("torch", [0, 4, 3, 1], [1, 0, 0]);
     wall2("torch", [X1 + 1, 4, 5, 1], [-1, 0, 0]);
     wall2("painting", [5, 4, 0, 0], [0, 0, 1]);
@@ -2577,6 +2948,28 @@
     if (crate.valid) w.placeDecor(crate);
     w.place(r(0, 7).map((y) => [18, y, 4]), "stone");
     w.place(r(19, 34).map((x) => [x, 7, 4]), "wood");
+    const n = [0, 1, 0], E = [1, 0, 0], Wi = [-1, 0, 0], S = [0, 0, -1];
+    const wire = (a, b, nn) => {
+      const pv = w.wirePreview(w.wireLine(a, b, nn), nn);
+      if (pv.valid) w.placeWires(pv);
+      return pv;
+    };
+    const yard = (type, x, z, rot = 0) => w.placeDecor(w.decorPreview(type, { ground: true, cell: [0, -1, 0], normal: n, point: { x, y: 0, z } }, rot));
+    wire([12, 0, 1], [19, 0, 1], n);
+    yard("generator", 7.25, 1.25);
+    yard("battery", 8.25, 1.25);
+    yard("solar", 9.25, 1.25);
+    yard("floodlight", 9.75, 0.25);
+    yard("chargepad", 10.75, 0.75);
+    wire([12, 1, 1], [12, 2, 1], E);
+    w.setWired([[X1 + 1, 1, 1, 1]]);
+    wire([X1, 1, 1], [X1, 5, 1], Wi);
+    wall2("breaker", [X1 + 1, 5, 2, 1], Wi);
+    wire([X1, 5, 3], [X1, 5, 5], Wi);
+    wall2("switch", [X1 + 1, 5, 6, 1], Wi);
+    wire([X1, 5, 7], [X1, 5, Z1], Wi);
+    wire([0, 5, Z1], [X1 - 1, 5, Z1], S);
+    for (const x of [2, 9]) wall2("walllamp", [x, 5, Z1 + 1, 0], S);
     w.undoStack.length = 0;
     w.redoStack.length = 0;
     return w;
@@ -2697,6 +3090,593 @@
     static fmt(t) {
       const h = Math.floor(t), m = Math.floor((t - h) * 60);
       return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    }
+  };
+
+  // core/Electric.js
+  var DIRS2 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  var DOOR_MIN = 0.5;
+  var PowerGrid = class {
+    /** o.sun 0..1 (daylight for solar), o.mains (is the game's mains up), o.tick (s between slow re-solves). */
+    constructor(world, o = {}) {
+      this.world = world;
+      world.power = this;
+      this.sun = o.sun ?? 1;
+      this.mains = o.mains ?? true;
+      this.tickEvery = o.tick ?? 0.5;
+      this.time = 0;
+      this._acc = 0;
+      this.state = /* @__PURE__ */ new Map();
+      this.nets = [];
+      this.elemNet = /* @__PURE__ */ new Map();
+      this._sig = "";
+      this.off = world.on("change", () => this.solve());
+      this.solve();
+    }
+    dispose() {
+      this.off?.();
+      if (this.world.power === this) this.world.power = null;
+    }
+    // ---------- queries ----------
+    def(id) {
+      const d = this.world.decor.get(id);
+      return d ? this.world.decorDefs[d.type]?.elec : null;
+    }
+    level(id) {
+      return this.state.get(id)?.level ?? 0;
+    }
+    /** Is this light on (powered, switched on)? */
+    lit(id) {
+      const s = this.state.get(id);
+      return !!s && s.on && s.level > 0.05;
+    }
+    netOf(id) {
+      const s = this.state.get(id);
+      return s ? this.nets[s.net] : null;
+    }
+    netAtWire(k) {
+      const n = this.elemNet.get("w" + k);
+      return n == null ? null : this.nets[n];
+    }
+    netAtNode(k) {
+      const n = this.elemNet.get("g" + k);
+      return n == null ? null : this.nets[n];
+    }
+    /** Short state word for UIs: on / off / dim / dead / tripped / charging … */
+    describe(id) {
+      const d = this.world.decor.get(id), e = this.def(id), s = this.state.get(id);
+      if (!d || !e || !s) return "";
+      if (e.type === "breaker") return d.trip ? "tripped" : "closed";
+      if (e.type === "switch") return d.on === false ? "off" : "on";
+      if (e.type === "button") return s.conducts ? "held" : "released";
+      if (e.type === "junction") return s.level > 0 ? "live" : "dead";
+      if (e.type === "battery") {
+        const n = this.nets[s.net], f = n?.flows?.get(id) ?? 0;
+        return `${Math.round(100 * (d.charge ?? e.capacity / 2) / e.capacity)}%${f > 1 ? " \xB7 charging" : f < -1 ? " \xB7 discharging" : ""}`;
+      }
+      if (e.type === "source") return d.on === false ? "off" : "running";
+      if (e.type === "solar") return `${Math.round(e.watts * this.sun)} W`;
+      if (e.type === "mains") return this.mains ? "live" : "down";
+      if (!s.on) return "off";
+      if (e.door) return d.open ? "open" : "closed";
+      return s.level >= 0.999 ? "on" : s.level > 0 ? "dim" : "no power";
+    }
+    // ---------- actions ----------
+    /** The Use action: flip a switch / generator / light, press a button, reset or open a breaker. */
+    toggle(id) {
+      const d = this.world.decor.get(id), e = this.def(id);
+      if (!d || !e) return null;
+      if (e.type === "button") d.until = this.time + (e.hold ?? 6);
+      else if (e.type === "breaker") d.trip = !d.trip;
+      else if (e.toggle) d.on = d.on === false;
+      else return null;
+      this.solve();
+      return this.describe(id);
+    }
+    setSun(v) {
+      v = Math.max(0, Math.min(1, v));
+      if (Math.abs(v - this.sun) < 0.02) return;
+      this.sun = v;
+      if (this._hasSolar) this.solve();
+    }
+    setMains(on) {
+      if (this.mains === !!on) return;
+      this.mains = !!on;
+      this.solve();
+    }
+    /** Advance time: batteries charge / drain, buttons release, solar follows the sun. */
+    tick(dt) {
+      this.time += dt;
+      for (const n of this.nets) for (const [id, f] of n.flows) {
+        const d = this.world.decor.get(id), e = this.def(id);
+        if (!d || !e) continue;
+        d.charge = Math.max(0, Math.min(e.capacity, (d.charge ?? e.capacity / 2) + f * dt));
+      }
+      this._acc += dt;
+      if (this._acc >= this.tickEvery && (this._timed || this._hasSolar)) {
+        this._acc = 0;
+        this.solve();
+      }
+    }
+    // ---------- solve ----------
+    solve({ dry = false, open = null, close = null } = {}) {
+      const w = this.world, defs = w.decorDefs, dev = /* @__PURE__ */ new Map();
+      for (const d of w.decor.values()) {
+        const e = defs[d.type]?.elec;
+        if (e) dev.set(d.id, { d, e });
+      }
+      const tripped = /* @__PURE__ */ new Set();
+      for (const [id2, { d }] of dev) if (d.trip && !close?.has(id2)) tripped.add(id2);
+      const conducts = (id2) => {
+        if (open?.has(id2)) return false;
+        if (close?.has(id2)) return true;
+        const { d, e } = dev.get(id2);
+        return e.type === "switch" ? d.on !== false : e.type === "button" ? (d.until ?? -1) > this.time : e.type === "breaker" ? !tripped.has(id2) : true;
+      };
+      const idx = /* @__PURE__ */ new Map(), names = [];
+      const id = (s) => {
+        let i = idx.get(s);
+        if (i === void 0) {
+          i = names.length;
+          idx.set(s, i);
+          names.push(s);
+        }
+        return i;
+      };
+      const edges = [];
+      const link = (a, b) => edges.push(id(a), id(b));
+      const devAt = (k) => {
+        const o = w.occ.get(k);
+        return o != null && dev.has(o) ? o : null;
+      };
+      for (const [, { d }] of dev) id("d" + d.id);
+      for (const [k] of w.wires) {
+        const [x, y, z] = unK(k), a = "w" + k;
+        id(a);
+        const o = devAt(k);
+        if (o != null) link(a, "d" + o);
+        const h = w.wires.get(k).h;
+        if (typeof h !== "string" && w.node(h)?.e) link(a, "g" + h);
+        for (const [dx, dy, dz] of DIRS2) {
+          const nk = K(x + dx, y + dy, z + dz);
+          if (nk > k && w.wires.has(nk)) link(a, "w" + nk);
+          if (w.cells.get(nk)?.e) link(a, "g" + nk);
+          const no = devAt(nk);
+          if (no != null) link(a, "d" + no);
+        }
+        for (const ek of [EK(x, y, z, 0), EK(x, y, z + 1, 0), EK(x, y, z, 1), EK(x + 1, y, z, 1)]) if (w.walls.get(ek)?.e) link(a, "g" + ek);
+      }
+      const wired = [];
+      for (const [k, c] of w.cells) if (c.e) wired.push(k);
+      for (const [k, c] of w.walls) if (c.e) wired.push(k);
+      for (const k of wired) {
+        id("g" + k);
+        for (const [nk] of w.neighbors(k)) if (typeof nk === "number" && nk !== k && w.node(nk)?.e) link("g" + k, "g" + nk);
+      }
+      for (const [, { d }] of dev) for (const h of d.host?.cells || []) if (typeof h === "number" && w.node(h)?.e) link("d" + d.id, "g" + h);
+      const N = names.length, devOf = (i) => names[i][0] === "d" ? +names[i].slice(1) : null;
+      const isBreaker = (i) => {
+        const o = devOf(i);
+        return o != null && dev.get(o).e.type === "breaker";
+      };
+      const passes = (i) => {
+        const o = devOf(i);
+        return o == null || dev.get(o).e.type !== "breaker" && conducts(o);
+      };
+      const P = new Int32Array(N);
+      for (let i = 0; i < N; i++) P[i] = i;
+      const find = (i) => {
+        while (P[i] !== i) {
+          P[i] = P[P[i]];
+          i = P[i];
+        }
+        return i;
+      };
+      const union = (a, b) => {
+        a = find(a);
+        b = find(b);
+        if (a !== b) P[a] = b;
+      };
+      const bNbr = /* @__PURE__ */ new Map();
+      for (let j = 0; j < edges.length; j += 2) {
+        const a = edges[j], b = edges[j + 1];
+        if (isBreaker(a) || isBreaker(b)) {
+          if (isBreaker(a) && passes(b)) (bNbr.get(a) || bNbr.set(a, /* @__PURE__ */ new Set()).get(a)).add(b);
+          if (isBreaker(b) && passes(a)) (bNbr.get(b) || bNbr.set(b, /* @__PURE__ */ new Set()).get(b)).add(a);
+          continue;
+        }
+        if (passes(a) && passes(b)) union(a, b);
+      }
+      const segSrc = /* @__PURE__ */ new Map(), segDem = /* @__PURE__ */ new Map();
+      const srcCap = ({ d, e }) => e.type === "source" ? d.on === false ? 0 : e.watts : e.type === "solar" ? e.watts * this.sun : e.type === "mains" ? this.mains ? e.watts : 0 : e.type === "battery" ? (d.charge ?? e.capacity / 2) > 1 ? e.rate : 0 : 0;
+      const draw = ({ d, e }) => e.type === "load" && d.on !== false ? e.watts : 0;
+      for (let i = 0; i < N; i++) {
+        const o = devOf(i);
+        if (o == null || !passes(i)) continue;
+        const r = find(i), x = dev.get(o);
+        segSrc.set(r, (segSrc.get(r) || 0) + srcCap(x));
+        segDem.set(r, (segDem.get(r) || 0) + draw(x));
+      }
+      const brk = [...bNbr.keys()];
+      const closed = (b) => !tripped.has(devOf(b)) && conducts(devOf(b));
+      const sides = (b) => {
+        const seen = /* @__PURE__ */ new Map(), groups = [];
+        for (const n of bNbr.get(b)) {
+          const s0 = find(n);
+          if (seen.has(s0)) continue;
+          const g = { segs: [], src: 0, dem: 0 }, q = [s0];
+          seen.set(s0, g);
+          while (q.length) {
+            const s = q.pop();
+            g.segs.push(s);
+            g.src += segSrc.get(s) || 0;
+            g.dem += segDem.get(s) || 0;
+            for (const b2 of brk) if (b2 !== b && closed(b2)) {
+              const ns = [...bNbr.get(b2)].map(find);
+              if (ns.includes(s)) {
+                for (const t of ns) if (!seen.has(t)) {
+                  seen.set(t, g);
+                  q.push(t);
+                }
+              }
+            }
+          }
+          groups.push(g);
+        }
+        return groups;
+      };
+      const newTrips = [];
+      for (let guard = 0; guard <= brk.length; guard++) {
+        let changed = false;
+        for (const b of brk) {
+          if (!closed(b)) continue;
+          const gs = sides(b);
+          if (gs.length < 2 || !gs.some((g) => g.src > 0)) continue;
+          const load = gs.filter((g) => g.src <= 0).reduce((t, g) => t + g.dem, 0), o = devOf(b), rating = dev.get(o).e.rating ?? Infinity;
+          if (load > rating) {
+            tripped.add(o);
+            newTrips.push({ id: o, load, rating });
+            changed = true;
+          }
+        }
+        if (!changed) break;
+      }
+      for (const b of brk) if (closed(b)) for (const n of bNbr.get(b)) union(b, n);
+      const netIx = /* @__PURE__ */ new Map(), nets = [];
+      const netOfEl = (i) => {
+        const r = find(i);
+        let n = netIx.get(r);
+        if (n === void 0) {
+          n = nets.length;
+          netIx.set(r, n);
+          nets.push({ id: n, supply: 0, demand: 0, devices: [], batteries: [], wires: 0, nodes: 0 });
+        }
+        return n;
+      };
+      const state = /* @__PURE__ */ new Map(), elemNet = /* @__PURE__ */ new Map();
+      for (let i = 0; i < N; i++) {
+        const s = names[i], n = netOfEl(i), net = nets[n];
+        if (s[0] === "w" || s[0] === "g") {
+          elemNet.set(s, n);
+          if (s[0] === "w") net.wires++;
+          else net.nodes++;
+          continue;
+        }
+        const o = +s.slice(1), x = dev.get(o), on = x.d.on !== false || x.e.type === "breaker";
+        net.devices.push(o);
+        state.set(o, { net: n, level: 0, on, conducts: x.e.type === "breaker" ? !tripped.has(o) && conducts(o) : conducts(o) });
+        if (!(x.e.type === "breaker" ? closed(i) : conducts(o))) continue;
+        if (x.e.type === "battery") net.batteries.push(o);
+        else net.supply += srcCap(x);
+        net.demand += draw(x);
+      }
+      let timed = false, solar = false;
+      for (const net of nets) {
+        net.flows = /* @__PURE__ */ new Map();
+        net.charge = 0;
+        net.capacity = 0;
+        const bats = net.batteries.map((o) => dev.get(o));
+        for (const { d, e } of bats) {
+          net.charge += d.charge ?? e.capacity / 2;
+          net.capacity += e.capacity;
+        }
+        if (net.supply >= net.demand) {
+          let surplus = net.supply - net.demand;
+          for (const { d, e } of bats) {
+            const c = d.charge ?? e.capacity / 2, f = c < e.capacity ? Math.min(e.rate, surplus) : 0;
+            surplus -= f;
+            net.flows.set(d.id, f);
+          }
+          net.level = net.demand > 0 || net.supply > 0 || net.charge > 1 ? 1 : 0;
+        } else {
+          let deficit = net.demand - net.supply, got = 0;
+          for (const { d, e } of bats) {
+            const c = d.charge ?? e.capacity / 2, f = c > 1 ? Math.min(e.rate, deficit) : 0;
+            deficit -= f;
+            got += f;
+            net.flows.set(d.id, -f);
+          }
+          net.level = (net.supply + got) / net.demand;
+        }
+        net.status = net.level >= 0.999 ? "live" : net.level > 0 ? "brownout" : "dead";
+        if ([...net.flows.values()].some((f) => Math.abs(f) > 0)) timed = true;
+        for (const o of net.devices) {
+          const st = state.get(o), x = dev.get(o);
+          st.level = st.conducts || x.e.type === "load" || x.e.type === "battery" ? net.level : 0;
+          if (x.e.type === "solar") solar = true;
+          if (x.e.type === "button" && st.conducts) timed = true;
+        }
+      }
+      if (dry) return { state, nets, tripped: newTrips };
+      for (const t of newTrips) dev.get(t.id).d.trip = true;
+      for (const [o, { d, e }] of dev) if (e.door) d.open = state.get(o).level >= DOOR_MIN;
+      this.state = state;
+      this.nets = nets;
+      this.elemNet = elemNet;
+      this._timed = timed;
+      this._hasSolar = solar;
+      let sig = "";
+      for (const [o, st] of state) sig += o + ":" + st.net + ":" + Math.round(st.level * 50) + (st.on ? 1 : 0) + (st.conducts ? 1 : 0) + ",";
+      sig += "|" + elemNet.size + nets.map((n) => n.status).join();
+      if (sig !== this._sig || newTrips.length) {
+        this._sig = sig;
+        this.world.emit("power", { grid: this, tripped: newTrips });
+      }
+      return { state, nets, tripped: newTrips };
+    }
+    // ---------- export ----------
+    /**
+     * Circuit table for game runtimes (see core/PowerRuntime.js): devices with positions and watts,
+     * networks, and for every control (switch / button / breaker) the loads that go dark when it opens.
+     * ids: limit to these decor ids (an exported building).
+     */
+    circuits(ids = null) {
+      const w = this.world, keep = ids ? new Set(ids) : null, ctl = /* @__PURE__ */ new Set();
+      for (const d of w.decor.values()) {
+        const t = w.decorDefs[d.type].elec?.type;
+        if (t === "switch" || t === "button" || t === "breaker") ctl.add(d.id);
+      }
+      const base = this.solve({ dry: true, close: ctl });
+      const devices = [], controls = [], lit = /* @__PURE__ */ new Set();
+      for (const [o, st] of base.state) if (st.level > 0.05) lit.add(o);
+      for (const [o, st] of base.state) {
+        if (keep && !keep.has(o)) continue;
+        const d = w.decor.get(o), e = w.decorDefs[d.type].elec;
+        const on = e.type === "breaker" ? !d.trip : e.type === "button" ? false : d.on !== false;
+        devices.push({ id: o, type: d.type, kind: e.type, net: st.net, watts: e.watts ?? 0, rating: e.rating, capacity: e.capacity, rate: e.rate, hold: e.hold, light: !!e.light, door: !!e.door, tag: e.tag, on, pos: { ...d.pos }, yaw: d.yaw });
+        if (e.type === "switch" || e.type === "button" || e.type === "breaker") {
+          const r = this.solve({ dry: true, open: /* @__PURE__ */ new Set([o]), close: new Set([...ctl].filter((c) => c !== o)) }), cuts = [];
+          for (const [o2, st2] of r.state) if (lit.has(o2) && st2.level <= 0.05 && w.decorDefs[w.decor.get(o2).type].elec.type === "load" && (!keep || keep.has(o2))) cuts.push(o2);
+          controls.push({ id: o, kind: e.type, cuts });
+        }
+      }
+      const nets = /* @__PURE__ */ new Map();
+      for (const x of devices) {
+        const n = nets.get(x.net) || nets.set(x.net, { id: x.net, supply: 0, demand: 0 }).get(x.net), d = w.decor.get(x.id);
+        if (x.kind === "source" && x.on) n.supply += x.watts;
+        else if (x.kind === "solar") n.supply += x.watts * this.sun;
+        else if (x.kind === "mains" && this.mains) n.supply += x.watts;
+        else if (x.kind === "battery" && (d.charge ?? x.capacity / 2) > 1) n.supply += x.rate;
+        else if (x.kind === "load" && x.on) n.demand += x.watts;
+      }
+      return { format: "build-power", version: 1, devices, controls, nets: [...nets.values()] };
+    }
+  };
+
+  // adapters/three/ThreeElectric.js
+  var COL = { live: "#36d6ff", brownout: "#ffc83d", dead: "#ff5a4d", idle: "#8a8f96", off: "#8a8f96", dim: "#3b4048", copper: "#b87333" };
+  var LED = { ok: "#4cd964", warn: "#ffc83d", bad: "#ff3b30", off: "#2a2d31" };
+  var ThreeElectric = class {
+    constructor({ THREE, scene, world, grid: grid2, view }) {
+      Object.assign(this, { T: THREE, scene, world, grid: grid2, view });
+      this.unit = new THREE.BoxGeometry(1, 1, 1);
+      this.wireMat = new THREE.MeshStandardMaterial({ color: "#fff", roughness: 0.45, metalness: 0.3 });
+      this.mesh = this._inst(this.wireMat, 1024, true);
+      this.ghost = this._inst(new THREE.MeshBasicMaterial({ color: "#7cf0d0", transparent: true, opacity: 0.75, depthWrite: false }), 1024, false);
+      this.ghost.renderOrder = 3;
+      this.plan = this._inst(new THREE.MeshStandardMaterial({ color: "#7fe6ff", transparent: true, opacity: 0.35, depthWrite: false, emissive: "#1d6c80" }), 1024, false);
+      this.marks = this._inst(new THREE.MeshBasicMaterial({ color: "#fff", depthTest: false, transparent: true, opacity: 0.95 }), 256, true, new THREE.OctahedronGeometry(0.09));
+      this.marks.renderOrder = 998;
+      this.marks.visible = false;
+      this.overlay = false;
+      this.dirty = true;
+      this.m4 = new THREE.Matrix4();
+      this.q = new THREE.Quaternion();
+      this.v = new THREE.Vector3();
+      this.s = new THREE.Vector3();
+      this.c = new THREE.Color();
+      this.X = new THREE.Vector3(1, 0, 0);
+      this.dir = new THREE.Vector3();
+      view.lightOn = (id) => grid2.lit(id);
+      world.on("change", () => {
+        this.dirty = true;
+      });
+      world.on("power", () => {
+        this.dirty = true;
+        if (this.overlay) this.view.dirty = true;
+      });
+    }
+    _inst(material, cap, colors, geo = this.unit) {
+      const m = new this.T.InstancedMesh(geo, material, cap);
+      m.instanceMatrix.setUsage(this.T.DynamicDrawUsage);
+      if (colors) m.setColorAt(0, new this.T.Color("#fff"));
+      m.frustumCulled = false;
+      m.count = 0;
+      m.castShadow = false;
+      m.receiveShadow = false;
+      m.raycast = () => {
+      };
+      this.scene.add(m);
+      return m;
+    }
+    _grow(key, need) {
+      const m = this[key];
+      if (m.instanceMatrix.count >= need) return m;
+      const cap = 2 ** Math.ceil(Math.log2(need + 1)), hasCol = !!m.instanceColor;
+      this.scene.remove(m);
+      m.dispose();
+      const n = this._inst(m.material, cap, hasCol, m.geometry);
+      n.renderOrder = m.renderOrder;
+      n.visible = m.visible;
+      return this[key] = n;
+    }
+    // ---------- power view ----------
+    setOverlay(on) {
+      this.overlay = on;
+      this.marks.visible = on;
+      this.dirty = true;
+      this.view.setOverlay(on ? (k) => this._nodeColor(k) : null);
+    }
+    _netColor(net) {
+      if (!net) return COL.idle;
+      return net.supply <= 0 && net.demand <= 0 && net.charge <= 1 ? COL.idle : COL[net.status];
+    }
+    _nodeColor(k) {
+      const c = this.world.node(k);
+      return c?.e ? this._netColor(this.grid.netAtNode(k)) : COL.dim;
+    }
+    // ---------- wires ----------
+    /** Wire pad position: on the face the wire lies on. */
+    pad(c, w) {
+      const [x, y, z] = c, [nx, ny, nz] = w.n, h = w.h;
+      if (h === "ground") return [(x + 0.5) * CELL, this.world.terrain.heightAt((x + 0.5) * CELL, (z + 0.5) * CELL) + 0.025, (z + 0.5) * CELL];
+      const off = CELL / 2 - (typeof h === "number" && h < 0 ? this.world.thin / 2 : 0) - 0.018;
+      return [(x + 0.5 - nx * off / CELL) * CELL, (y + 0.5 - ny * off / CELL) * CELL, (z + 0.5 - nz * off / CELL) * CELL];
+    }
+    _bar(im, a, b, t, color) {
+      const { m4, q, v, s, dir } = this;
+      dir.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      const L = dir.length();
+      if (L < 1e-4) {
+        q.identity();
+        s.set(t * 1.6, t * 1.6, t * 1.6);
+      } else {
+        q.setFromUnitVectors(this.X, dir.multiplyScalar(1 / L));
+        s.set(L + t, t, t);
+      }
+      m4.compose(v.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), q, s);
+      im.setMatrixAt(im.count, m4);
+      if (im.instanceColor && color) im.setColorAt(im.count, this.c.setStyle(color));
+      im.count++;
+    }
+    /** Bars between neighbouring wire cells + a pad on each; list = [{ c, n, h }], lookup = K → entry. */
+    _drawWires(key, list, lookup, colorOf, t = 0.028) {
+      let im = this._grow(key, list.length * 4 + 4);
+      im.count = 0;
+      const pads = /* @__PURE__ */ new Map();
+      for (const w of list) pads.set(K(...w.c), this.pad(w.c, w));
+      for (const w of list) {
+        const k = K(...w.c), p = pads.get(k), col = colorOf?.(k);
+        this._bar(im, p, p, t, col);
+        for (const [dx, dy, dz] of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+          const nk = K(w.c[0] + dx, w.c[1] + dy, w.c[2] + dz), q = pads.get(nk) || (lookup !== pads && lookup.has(nk) ? this.pad([w.c[0] + dx, w.c[1] + dy, w.c[2] + dz], lookup.get(nk)) : null);
+          if (q) this._bar(im, p, q, t, col);
+        }
+      }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    }
+    rebuild() {
+      const w = this.world, g = this.grid, list = [];
+      for (const [k, v] of w.wires) list.push({ c: unK(k), n: v.n, h: v.h });
+      const hidden = (k) => {
+        const p = this.pad(unK(k), w.wires.get(k));
+        return this.view.hiddenAt(p[0], p[1], p[2]);
+      };
+      this._drawWires("mesh", list.filter((e) => !hidden(K(...e.c))), /* @__PURE__ */ new Map(), (k) => this.overlay ? this._netColor(g.netAtWire(k)) : COL.copper, this.overlay ? 0.04 : 0.028);
+      const mk = this._grow("marks", w.decor.size + 1);
+      mk.count = 0;
+      if (this.overlay) {
+        const { m4, q, v, s } = this;
+        for (const d of w.decor.values()) {
+          const def = w.decorDefs[d.type];
+          if (!def.elec) continue;
+          const st = g.state.get(d.id), net = st && g.nets[st.net];
+          const col = def.elec.type === "breaker" && d.trip ? COL.dead : st && !st.conducts ? COL.off : st && !st.on ? COL.off : this._netColor(net);
+          const up = def.rule === "floor" ? def.h + 0.25 : def.rule === "ceiling" ? -def.h - 0.15 : 0.25;
+          const out = def.rule === "wall" ? 0.15 : 0;
+          m4.compose(v.set(d.pos.x + Math.sin(d.yaw) * out, d.pos.y + up, d.pos.z + Math.cos(d.yaw) * out), q.identity(), s.setScalar(1));
+          mk.setMatrixAt(mk.count, m4);
+          mk.setColorAt(mk.count++, this.c.setStyle(col));
+        }
+      }
+      mk.instanceMatrix.needsUpdate = true;
+      if (mk.instanceColor) mk.instanceColor.needsUpdate = true;
+      this.dirty = false;
+    }
+    /** Preview while dragging: list = [{ c, n, h }], valid colours it. */
+    ghostWires(list, valid = true) {
+      if (!list?.length) {
+        this.ghost.count = 0;
+        return;
+      }
+      this.ghost.material.color.setStyle(valid ? "#7cf0d0" : "#ff3b30");
+      const lookup = /* @__PURE__ */ new Map();
+      for (const [k, v] of this.world.wires) lookup.set(k, v);
+      this._drawWires("ghost", list.map((e) => ({ ...e, h: e.h ?? "block" })), lookup, null, 0.04);
+    }
+    /** Pawn blueprint: queued wire cells as holograms (plan = PawnBuilder.plan()). */
+    setPlan(plan) {
+      const list = [...plan?.wires || [], ...plan?.active?.type === "wire" ? [plan.active.wire] : []];
+      if (!list.length) {
+        this.plan.count = 0;
+        return;
+      }
+      this._drawWires("plan", list, /* @__PURE__ */ new Map(), null, 0.035);
+    }
+    // ---------- devices ----------
+    _parts(g) {
+      if (g.userData.parts) return g.userData.parts;
+      const p = { glow: [], led: [], lever: [], button: [], panel: [], spin: [], gauge: [] };
+      g.traverse((o) => {
+        if (o.userData.part) p[o.userData.part].push(o);
+        if (o.material?.userData?.elecGlow) p.glow.push(o.material);
+      });
+      return g.userData.parts = p;
+    }
+    update(dt) {
+      const cut = this.view.cut, ck = cut.mode + cut.x.toFixed(1) + cut.z.toFixed(1) + cut.yaw.toFixed(2);
+      if (ck !== this._cutKey) {
+        this._cutKey = ck;
+        this.dirty = true;
+      }
+      if (this.dirty) this.rebuild();
+      const w = this.world, g = this.grid, gm = this.view.glowMul ?? 1, k = Math.min(1, dt * 6);
+      for (const [id, grp] of this.view.decorGroups) {
+        const d = w.decor.get(id), def = d && w.decorDefs[d.type], e = def?.elec;
+        if (!e) continue;
+        const P = this._parts(grp), st = g.state.get(id), lvl = st?.level ?? 0, on = st?.on ?? true;
+        const glowOn = on && lvl > 0.05 && e.type === "load";
+        for (const m of P.glow) m.emissiveIntensity = glowOn ? 1.4 * gm * Math.min(1, lvl) * (e.tag ? 0.9 : 1) : 0;
+        for (const o of P.lever) o.rotation.x = (e.type === "breaker" ? !d.trip : d.on !== false) ? -0.55 : 0.55;
+        for (const o of P.button) o.position.z = st?.conducts ? 0.018 : 0.03;
+        for (const o of P.spin) if (e.type === "source" && d.on !== false) o.rotation.x += dt * 22;
+        for (const o of P.panel) {
+          const want = d.open ? 0.06 : 1;
+          o.scale.y += (want - o.scale.y) * k;
+          o.position.y = (1 - o.scale.y) * o.userData.h;
+        }
+        for (const o of P.gauge) {
+          const f = Math.max(0.02, (d.charge ?? e.capacity / 2) / e.capacity);
+          o.scale.y = f;
+          o.position.y = 0.12 + 0.3 * f;
+        }
+        for (const o of P.led) {
+          let c = LED.off;
+          if (e.type === "source") c = d.on === false ? LED.off : LED.ok;
+          else if (e.type === "breaker") c = d.trip ? LED.bad : lvl > 0 ? LED.ok : LED.warn;
+          else if (e.type === "battery") c = (d.charge ?? e.capacity / 2) / e.capacity > 0.2 ? LED.ok : LED.warn;
+          else if (e.type === "mains") c = g.mains ? LED.ok : LED.bad;
+          else if (!on) c = LED.off;
+          else c = lvl >= 0.999 ? LED.ok : lvl > 0 ? LED.warn : LED.bad;
+          if (o.material.userData.c !== c) {
+            o.material.userData.c = c;
+            o.material.color.setStyle(c);
+            o.material.emissive.setStyle(c);
+            o.material.emissiveIntensity = c === LED.off ? 0 : 1.2;
+          }
+        }
+      }
     }
   };
 
@@ -3150,7 +4130,7 @@
     full.walls = full.walls.filter(([x, y, z, a]) => keep.has(EK(x, y, z, a)));
     full.pieces = full.pieces.filter(([id]) => keep.has(PK(id)));
     const decorIds = /* @__PURE__ */ new Set();
-    const hosted = (d) => d.host?.decor != null ? decorIds.has(d.host.decor) : !!d.host?.cells?.length && d.host.cells.every((k) => keep.has(k));
+    const hosted = (d) => d.host?.decor != null ? decorIds.has(d.host.decor) : d.host?.cells?.length ? d.host.cells.every((k) => keep.has(k)) : !!b && inside(b, d.pos, 1);
     for (let more = true; more; ) {
       more = false;
       for (const d of full.decor) if (!decorIds.has(d.id) && hosted(d)) {
@@ -3160,6 +4140,12 @@
     }
     full.decor = full.decor.filter((d) => decorIds.has(d.id));
     full.markers = b ? (full.markers || []).filter((m) => inside(b, m, 1)) : [];
+    if (full.wired) full.wired = full.wired.filter((it) => keep.has(keyOf(it)));
+    if (full.wires) full.wires = full.wires.filter(([x, y, z, h]) => h === 0 ? !!b && inside(b, { x: (x + 0.5) * CELL, y: y * CELL, z: (z + 0.5) * CELL }, 1) : keep.has(keyOf(h)));
+    if (full.wires && !full.wires.length && !full.wired?.length) {
+      delete full.wires;
+      delete full.wired;
+    }
     return full;
   }
   function guessFront(save) {
@@ -3187,7 +4173,8 @@
     }
     const wt = Number(weight);
     if (!(wt > 0 && wt <= 100)) throw new Error("Weight must be above 0 and at most 100");
-    return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...ds ? { districts: ds } : {}, front: f, weight: wt, world: save };
+    const power = world.power ? world.power.circuits(save.decor.map((d) => d.id)) : null;
+    return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...ds ? { districts: ds } : {}, front: f, weight: wt, world: save, ...power?.devices.length ? { power } : {} };
   }
   function buildingFileName(name) {
     const slug = String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "building";
@@ -3202,14 +4189,15 @@
     let renderStats = function() {
       const s = world.stats();
       const bom = Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => `<span><span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)} <b>${n}</b></span>`).join("");
-      $("stats").innerHTML = `<div>Blocks <b>${s.cells}</b> \xB7 Walls <b>${s.walls}</b> \xB7 Pieces <b>${s.pieces}</b> \xB7 Decor <b>${s.decor}</b> \xB7 Cost <b>${s.cost.toLocaleString()}</b></div><div class="bom">${bom}</div><div class="legend"><em></em>grounded <i></i> support</div><div class="row"><button id="save">Save</button><button id="load">Load</button><button id="reset">Reset</button><button id="exportBtn" aria-pressed="${EX.open}">Export building</button></div>`;
+      const pw = grid2.nets.reduce((a, n) => n.devices.length ? { s: a.s + n.supply, d: a.d + n.demand } : a, { s: 0, d: 0 });
+      $("stats").innerHTML = `<div>Blocks <b>${s.cells}</b> \xB7 Walls <b>${s.walls}</b> \xB7 Pieces <b>${s.pieces}</b> \xB7 Decor <b>${s.decor}</b> \xB7 Cost <b>${s.cost.toLocaleString()}</b></div><div>Power <b>${Math.round(pw.s).toLocaleString()}</b> W supply \xB7 <b>${Math.round(pw.d).toLocaleString()}</b> W demand \xB7 Wire <b>${(s.wires + s.wired) * CELL}</b> m</div><div class="bom">${bom}</div><div class="legend"><em></em>grounded <i></i> support</div><div class="row"><button id="save">Save</button><button id="load">Load</button><button id="reset">Reset</button><button id="exportBtn" aria-pressed="${EX.open}">Export building</button></div>`;
       $("save").onclick = save;
       $("load").onclick = load;
       $("reset").onclick = resetClick;
       $("exportBtn").onclick = () => openExport(!EX.open);
     }, renderUI = function() {
       const cutL = { up: "Walls up", cut: "Cutaway", down: "Walls down" }[S.cut];
-      $("tools").innerHTML = TOOLS.map(([id, n], i) => btn("t-" + id, n, S.tool === id, `<kbd>${KEYS[i]}</kbd>`)).join("") + `<span class="sep"></span>` + btn("fpBtn", "First person", S.fp, "<kbd>F</kbd>") + btn("pawnBtn", "Pawn build", S.pawn, "<kbd>P</kbd>") + (S.pawn || pawn.busy ? btn("pawnSpd", `Speed ${S.pawnSpeed}\xD7`, false) + `<button id="pawnStop" ${pawn.busy ? "" : "disabled"}>Clear jobs</button>` : "") + `<span class="sep"></span><button id="rot" aria-label="Rotate">\u27F3 <kbd>Q/E</kbd></button><button id="undo" ${world.undoStack.length ? "" : "disabled"}>Undo</button><button id="redo" ${world.redoStack.length ? "" : "disabled"}>Redo</button>` + btn("cut", cutL, S.cut !== "up", "") + btn("integ", "Integrity", view.integrity) + btn("lightBtn", "Light", S.light);
+      $("tools").innerHTML = TOOLS.map(([id, n], i) => btn("t-" + id, n, S.tool === id, `<kbd>${KEYS[i]}</kbd>`)).join("") + `<span class="sep"></span>` + btn("fpBtn", "First person", S.fp, "<kbd>F</kbd>") + btn("pawnBtn", "Pawn build", S.pawn, "<kbd>P</kbd>") + (S.pawn || pawn.busy ? btn("pawnSpd", `Speed ${S.pawnSpeed}\xD7`, false) + `<button id="pawnStop" ${pawn.busy ? "" : "disabled"}>Clear jobs</button>` : "") + `<span class="sep"></span><button id="rot" aria-label="Rotate">\u27F3 <kbd>Q/E</kbd></button><button id="undo" ${world.undoStack.length ? "" : "disabled"}>Undo</button><button id="redo" ${world.redoStack.length ? "" : "disabled"}>Redo</button>` + btn("cut", cutL, S.cut !== "up", "") + btn("integ", "Integrity", view.integrity) + btn("powBtn", "Power", elec.overlay, "<kbd>U</kbd>") + btn("lightBtn", "Light", S.light);
       let ctx = "";
       if (S.tool === "wall" || S.tool === "room") ctx = [2, 4, 6, 8].map((h) => btn("h-" + h, `${h * CELL} m tall`, S.h === h)).join("") + '<span class="sep"></span>' + btn("th-1", `Edge walls ${world.thin} m`, S.thin) + btn("th-0", `Block walls ${CELL} m`, !S.thin);
       else if (["block", "carve", "replace", "paint"].includes(S.tool)) ctx = STAMPS2.map((id) => btn("s-" + id, world.stamps[id].name, S.stamp === id)).join("");
@@ -3218,6 +4206,7 @@
       if (S.tool === "piece") ctx = PIECES2.map((id) => btn("pc_" + id, world.pieceDefs[id].name, S.piece === id)).join("") + '<span class="sep"></span>' + SNAPS.map(([id, n]) => btn("sn-" + id, n, S.snap === id, id === "auto" ? "<kbd>Tab</kbd>" : "")).join("") + (S.snap === "point" ? btn("cr-p", "\u25C0", false, "<kbd>Z</kbd>") + `<span class="lbl">Corner ${S.corner % world.pieceDefs[S.piece].snaps.length + 1}/${world.pieceDefs[S.piece].snaps.length}</span>` + btn("cr-n", "\u25B6", false, "<kbd>X</kbd>") : "");
       if (S.tool === "interior") ctx = Object.entries(THEMES).map(([id, t]) => btn("gt-" + id, t.name, S.gen.theme === id)).join("") + '<span class="sep"></span>' + GEN_SIZES.map(([w, d], i) => btn("gs-" + i, `${w * CELL}\xD7${d * CELL} m`, S.gen.size[0] === w)).join("") + '<span class="sep"></span>' + [1, 2].map((n) => btn("gf-" + n, n === 1 ? "1 floor" : "2 floors", S.gen.floors === n)).join("") + `<span class="sep"></span><label class="lbl" for="gseed">Seed</label><input id="gseed" inputmode="numeric" value="${S.gen.seed}" aria-label="Seed">` + btn("gnew", "New seed") + '<span class="sep"></span>' + btn("gmk", "Markers", S.gen.markers) + btn("gclr", "Clear markers");
       if (S.tool === "terrain") ctx = TERR.map(([id, n]) => btn("to-" + id, n, S.terr.op === id)).join("") + '<span class="sep"></span>' + (S.terr.op === "paint" ? LAYERS.map((l, i) => btn("tl-" + i, l.name, S.terr.layer === i, `<span class="sw" style="background:${l.color}"></span>`)).join("") + '<span class="sep"></span>' : "") + [1.5, 3, 5, 8].map((r) => btn("ts-" + r, `${r} m brush`, S.terr.size === r)).join("") + [[0.25, "Gentle"], [0.5, "Medium"], [1, "Strong"]].map(([v, n]) => btn("tk-" + v, n, S.terr.strength === v)).join("");
+      if (S.tool === "electric") ctx = EL_MODES.map(([id, n]) => btn("em-" + id, n, S.el.mode === id)).join("") + '<span class="sep"></span>' + (S.el.mode === "device" ? DEVICES.map((id) => btn("ed-" + id, world.decorDefs[id].name, S.el.dev === id)).join("") + '<span class="sep"></span>' : "") + btn("emains", grid2.mains ? "Mains up" : "Mains down", grid2.mains);
       $("ctx").innerHTML = ctx;
       $("mats").innerHTML = ["wall", "room", "block", "replace", "piece"].includes(S.tool) ? MATS.map((id) => btn("m-" + id, world.mats[id].name, S.mat === id, `<span class="sw" style="background:${world.mats[id].color}"></span>`)).join("") : "";
       TOOLS.forEach(([id]) => $("t-" + id).onclick = () => setTool(id));
@@ -3229,6 +4218,7 @@
         view.setIntegrity(!view.integrity);
         renderUI();
       };
+      $("powBtn").onclick = togglePower;
       if ($("th-1")) {
         $("th-1").onclick = () => {
           S.thin = true;
@@ -3385,6 +4375,22 @@
         S.paint = null;
         renderUI();
       };
+      EL_MODES.forEach(([id]) => {
+        const b = $("em-" + id);
+        if (b) b.onclick = () => setElMode(id);
+      });
+      DEVICES.forEach((id) => {
+        const b = $("ed-" + id);
+        if (b) b.onclick = () => {
+          S.el.dev = id;
+          renderUI();
+        };
+      });
+      if ($("emains")) $("emains").onclick = () => {
+        grid2.setMains(!grid2.mains);
+        toast(grid2.mains ? "Mains power restored" : "Mains power cut");
+        renderUI();
+      };
       renderStats();
       lastKey = "";
     }, toggleFP = function() {
@@ -3434,6 +4440,7 @@
     }, setTool = function(t) {
       S.tool = t;
       drag = null;
+      elec.ghostWires(null);
       view.footprintAt(null);
       view.ghostCells(null);
       view.ghostDecorAt(null);
@@ -3441,6 +4448,33 @@
       view.brushAt(null);
       renderUI();
       status(HINT[t]);
+    }, setElMode = function(m) {
+      S.el.mode = m;
+      drag = null;
+      elec.ghostWires(null);
+      renderUI();
+      status(EL_HINT[m]);
+    }, togglePower = function() {
+      elec.setOverlay(!elec.overlay);
+      if (elec.overlay && view.integrity) view.setIntegrity(false);
+      toast(elec.overlay ? "Power view: cyan live \xB7 amber brownout \xB7 red dead \xB7 grey idle or off" : "Power view off");
+      renderUI();
+    }, deviceInfo = function(id) {
+      const d = world.decor.get(id);
+      return `${world.decorDefs[d.type].name} \xB7 ${grid2.describe(id)}${netText(grid2.netOf(id))}`;
+    }, useDevice = function(id) {
+      const r = grid2.toggle(id);
+      if (r == null) return toast("Nothing to switch on that", true);
+      toast(`${world.decorDefs[world.decor.get(id).type].name}: ${r}`);
+      renderStats();
+      lastKey = "";
+    }, removeWireAt = function(h) {
+      const t = h && !h.decorId && target(h);
+      if (t && world.wires.has(K(...t))) {
+        world.removeWires([t]);
+        return true;
+      }
+      return false;
     }, cycleCut = function() {
       S.cut = { up: "cut", cut: "down", down: "up" }[S.cut];
       renderUI();
@@ -3655,6 +4689,13 @@
       const r = world.raycast(o, d);
       map.set(k, c);
       return r;
+    }, planeFace = function(x, y, start2, n) {
+      setRay(x, y);
+      const o = ray.ray.origin.toArray(), d = ray.ray.direction.toArray(), i = n.findIndex((v) => v !== 0), pv = (start2[i] + 0.5) * CELL;
+      if (Math.abs(d[i]) < 1e-4) return null;
+      const t = (pv - o[i]) / d[i];
+      if (t < 0) return null;
+      return [0, 1, 2].map((j) => j === i ? start2[i] : Math.floor((o[j] + d[j] * t) / CELL));
     }, planeVertex = function(x, y, cy) {
       setRay(x, y);
       const o = ray.ray.origin, d = ray.ray.direction, py = cy * CELL;
@@ -3722,6 +4763,7 @@
       view.ghostPieceAt(null);
       view.cursorAt(null);
       view.brushAt(null);
+      elec.ghostWires(null);
       const P = { h };
       const tl = S.tool, mat = world.mats[S.mat];
       if (tl === "terrain") {
@@ -3785,6 +4827,7 @@
         }
         return lastPrev = P;
       }
+      if (tl === "electric") return lastPrev = previewElectric(h, P);
       if (!h) {
         status("Point at the ground or a block");
         return lastPrev = P;
@@ -3842,6 +4885,82 @@
         status(info);
       }
       return lastPrev = P;
+    }, previewElectric = function(h, P) {
+      const m = S.el.mode;
+      if (m === "wire") {
+        if (drag?.wire) {
+          const cells = world.wireLine(drag.start, drag.end, drag.n);
+          if (mods.ctrl) {
+            const ex = cells.filter((c) => world.wires.has(K(...c)));
+            P.erase = ex;
+            elec.ghostWires(ex.map((c) => ({ c, ...world.wires.get(K(...c)) })), false);
+            status(`Remove ${ex.length} wire piece${ex.length === 1 ? "" : "s"}`);
+            return P;
+          }
+          const pv2 = world.wirePreview(cells, drag.n);
+          P.wpv = pv2;
+          elec.ghostWires(pv2.add.length ? pv2.add : cells.map((c) => ({ c, n: drag.n })), pv2.valid);
+          status(pv2.valid ? `Wire ${(cells.length * CELL).toFixed(1)} m \xB7 ${pv2.add.length} new \xB7 cost ${pv2.cost}` : pv2.reason, !pv2.valid);
+          return P;
+        }
+        if (!h) {
+          status("Point at a floor, wall or ceiling");
+          return P;
+        }
+        if (h.decorId != null) {
+          status(grid2.def(h.decorId) ? deviceInfo(h.decorId) + " \xB7 R to use" : world.decorDefs[world.decor.get(h.decorId).type].name);
+          return P;
+        }
+        const t = target(h), k = K(...t), have = world.wires.has(k), pv = world.wirePreview([t], h.normal);
+        elec.ghostWires(have ? [{ c: t, ...world.wires.get(k) }] : pv.add.length ? pv.add : [{ c: t, n: h.normal }], have || pv.valid);
+        status(have ? `Wire${netText(grid2.netAtWire(k))} \xB7 drag to extend \xB7 Ctrl-drag removes` : pv.valid ? EL_HINT.wire : pv.reason, !have && !pv.valid);
+        return P;
+      }
+      if (m === "wired") {
+        if (!h || h.ground || h.decorId != null || h.piece) {
+          status("Point at a wall or block to run cable inside it");
+          return P;
+        }
+        const items = mods.shift ? h.edge ? floodEdges(h.edge) : flood(h.cell) : [h.edge || h.cell], k = keyOf(h.edge || h.cell);
+        P.items = items;
+        view.ghostCells(items, mods.ctrl ? "#ff3b30" : "#36d6ff");
+        status(`${mods.ctrl ? "Strip cable from" : "Run cable inside"} ${items.length} piece${items.length > 1 ? "s" : ""}${world.node(k)?.e ? " \xB7 wired" + netText(grid2.netAtNode(k)) : ""} \xB7 Shift = whole wall \xB7 Ctrl = strip`);
+        return P;
+      }
+      if (m === "device") {
+        if (!h) {
+          status("Point at a floor, wall or ceiling");
+          return P;
+        }
+        const pv = world.decorPreview(S.el.dev, h, S.r), e = world.decorDefs[S.el.dev].elec;
+        P.pv = pv;
+        if (!pv.pos && !pv.valid) {
+          status(pv.reason, true);
+          return P;
+        }
+        view.ghostDecorAt(pv, S.el.dev);
+        const what = e.watts ? ` \xB7 ${e.watts} W${e.type === "load" ? " load" : ""}` : e.rating ? ` \xB7 trips above ${e.rating} W` : "";
+        status(pv.valid ? `${world.decorDefs[S.el.dev].name}${what} \xB7 cost ${pv.cost} \xB7 touch it with wire to connect` : pv.reason, !pv.valid);
+        return P;
+      }
+      if (h?.decorId != null && grid2.def(h.decorId)) {
+        P.use = h.decorId;
+        status(deviceInfo(h.decorId) + " \xB7 click to use");
+      } else status(EL_HINT.use);
+      return P;
+    }, commitElectric = function(P) {
+      const m = S.el.mode;
+      if (m === "wire") {
+        if (P.wpv?.valid) S.pawn ? pawn.enqueueWires(P.wpv) : world.placeWires(P.wpv);
+        else if (P.wpv) toast(P.wpv.reason, true);
+      } else if (m === "wired" && P.items) {
+        if (mods.ctrl) world.setWired(P.items, false);
+        else if (S.pawn) pawn.enqueueWired(P.items);
+        else world.setWired(P.items, true);
+      } else if (m === "device") {
+        if (P.pv?.valid) S.pawn ? pawn.enqueueDecor(P.pv, world.decorDefs[S.el.dev].name) : world.placeDecor(P.pv);
+        else if (P.pv) toast(P.pv.reason, true);
+      } else if (m === "use" && P.use != null) useDevice(P.use);
     }, genSite = function(p) {
       const [W, D] = S.gen.size, x0 = Math.round(p.x / CELL) - (W >> 1), z0 = Math.round(p.z / CELL) - (D >> 1);
       const box = { x0: x0 * CELL, z0: z0 * CELL, x1: (x0 + W) * CELL, z1: (z0 + D + (S.gen.floors > 1 ? 2 : 0)) * CELL };
@@ -3871,6 +4990,13 @@
       if (tl === "interior") {
         if (P.site) generateAt(P.site);
         else toast("Site is not clear", true);
+        renderUI();
+        lastKey = "";
+        preview(x, y);
+        return;
+      }
+      if (tl === "electric") {
+        commitElectric(P);
         renderUI();
         lastKey = "";
         preview(x, y);
@@ -3908,6 +5034,12 @@
     }, startDrag = function(x, y) {
       const h = pick(x, y);
       if (!h || h.decorId != null) return false;
+      if (S.tool === "electric") {
+        const t2 = target(h);
+        drag = { wire: true, start: t2, end: t2, n: [...h.normal] };
+        lastKey = "";
+        return true;
+      }
       const t = target(h), vtx = S.tool === "wall" && edgeWalls();
       const s = vtx ? [Math.round(h.point.x / CELL), t[1], Math.round(h.point.z / CELL)] : t;
       drag = { start: s, end: s, vtx };
@@ -3915,14 +5047,32 @@
       return true;
     }, moveDrag = function(x, y) {
       if (!drag) return;
+      if (drag.wire) {
+        const e2 = planeFace(x, y, drag.start, drag.n);
+        if (e2) drag.end = e2;
+        return;
+      }
       const e = drag.vtx ? planeVertex(x, y, drag.start[1]) : planeCell(x, y, drag.start[1]);
       if (e) drag.end = e;
     }, endDrag = function() {
       if (!drag) return;
       lastKey = "";
-      const P = lastPrev;
+      const P = lastPrev, wasWire = drag.wire;
       drag = null;
       view.ghostCells(null);
+      elec.ghostWires(null);
+      if (wasWire) {
+        if (mods.ctrl) {
+          if (P?.erase?.length) world.removeWires(P.erase);
+        } else if (P?.wpv?.valid) {
+          if (S.pawn) {
+            pawn.enqueueWires(P.wpv);
+            toast(`Wiring queued for the pawn \xB7 ${P.wpv.add.length} pieces`);
+          } else world.placeWires(P.wpv);
+        } else if (P?.wpv) toast(P.wpv.reason, true);
+        renderUI();
+        return;
+      }
       if (!P?.cells) return;
       if (S.tool === "wall" && mods.ctrl) world.carve(P.cells);
       else if (P.chk?.valid) buildCells(P.cells, S.tool === "wall" ? "Wall" : "Room");
@@ -3952,6 +5102,11 @@
       if (p.pad || touch && fpPtr.size > 1) return;
       if (e.button === 2 && (locked() || touch)) {
         const h = pick(cx, cy);
+        if (S.tool === "electric" && removeWireAt(h)) {
+          swing();
+          renderUI();
+          return;
+        }
         if (h?.decorId != null) world.removeDecor(h.decorId);
         else if (h && !h.ground) world.carve([h.piece || h.edge || h.cell]);
         swing();
@@ -3959,7 +5114,7 @@
         return;
       }
       if (e.button !== 0) return;
-      if (S.tool === "wall" || S.tool === "room") p.dragging = startDrag(cx, cy);
+      if (dragTool()) p.dragging = startDrag(cx, cy);
       if (S.tool === "terrain") {
         stroke = { id: "stroke" + now(), t: 0 };
         p.sculpt = true;
@@ -4049,8 +5204,10 @@
       else if (drag && mouse) preview(mouse.x, mouse.y);
       const wasBusy = pawn.busy;
       pawn.update(dt);
+      grid2.tick(dt);
       const plan = pawn.plan();
       view.setPlan(plan);
+      elec.setPlan(plan);
       pawnView.update(pawn, plan.active ? pawn._target(plan.active) : null, S.pawn || pawn.busy);
       if (pawn.busy) {
         const j = pawn.jobs[0];
@@ -4064,7 +5221,9 @@
         $("lt-clock").textContent = `${DayNight.fmt(rig.o.time)} \xB7 ${day > 0.6 ? "day" : day > 0.15 ? "twilight" : "night"}`;
         if (rig.o.cycle) $("lt-time").value = rig.o.time;
       }
+      grid2.setSun(day);
       view.update(dt);
+      elec.update(dt);
       renderer.render(scene, camera);
       requestAnimationFrame(frame);
     }, statusPawn = function(m) {
@@ -4093,7 +5252,7 @@
       updateCam();
       status(HINT[S.tool]);
       requestAnimationFrame(frame);
-      window.__grid = { rig, renderLight, world, generateAt, genSite, view, pawn, pawnView, S, cam, togglePawn, buildCells, toggleFP, player, fp, keys, preview, commit, startDrag, moveDrag, endDrag, setTool, camera };
+      window.__grid = { grid: grid2, elec, togglePower, setElMode, useDevice, rig, renderLight, world, generateAt, genSite, view, pawn, pawnView, S, cam, togglePawn, buildCells, toggleFP, player, fp, keys, preview, commit, startDrag, moveDrag, endDrag, setTool, camera };
     };
     const THREE = window.THREE, $ = (id) => document.getElementById(id);
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -4141,13 +5300,17 @@
     }
     const world = new BuildWorld();
     const view = new ThreeBuildAdapter({ THREE, scene, world });
+    const grid2 = new PowerGrid(world);
+    const elec = new ThreeElectric({ THREE, scene, world, grid: grid2, view });
     const pawn = new PawnBuilder(world, { start: { x: 3.2, y: 0, z: 6.5 } });
     const pawnView = new ThreePawn({ THREE, scene, gltf: soldier_gltf_default });
     const placeTrees = () => trees.forEach((t) => t.position.set(t.userData.xz[0], world.terrain.heightAt(...t.userData.xz) - 0.1, t.userData.xz[1]));
-    const MATS = Object.keys(world.mats), STAMPS2 = Object.keys(world.stamps), DECOR2 = Object.keys(world.decorDefs), PIECES2 = Object.keys(world.pieceDefs);
+    const MATS = Object.keys(world.mats), STAMPS2 = Object.keys(world.stamps), PIECES2 = Object.keys(world.pieceDefs);
+    const DECOR2 = Object.keys(world.decorDefs).filter((id) => !world.decorDefs[id].elec), DEVICES = Object.keys(world.decorDefs).filter((id) => world.decorDefs[id].elec);
+    const EL_MODES = [["wire", "Wire"], ["wired", "Wire in walls"], ["device", "Devices"], ["use", "Use"]];
     const PAINT = ["#2f8f86", "#4f7a3a", "#8e3b3b", "#c9a14a", "#3c5a8f", "#e9e4d6", "#2b2b2e", "#b56a8a"];
-    const TOOLS = [["wall", "Wall"], ["room", "Room"], ["block", "Block"], ["piece", "Piece"], ["carve", "Carve"], ["replace", "Replace"], ["paint", "Paint"], ["decor", "Decorate"], ["terrain", "Terrain"], ["strike", "Strike"], ["repair", "Repair"], ["interior", "Interior"]];
-    const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
+    const TOOLS = [["wall", "Wall"], ["room", "Room"], ["block", "Block"], ["piece", "Piece"], ["carve", "Carve"], ["replace", "Replace"], ["paint", "Paint"], ["decor", "Decorate"], ["terrain", "Terrain"], ["strike", "Strike"], ["repair", "Repair"], ["interior", "Interior"], ["electric", "Electric"]];
+    const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "l"];
     const TERR = [["raise", "Raise"], ["lower", "Lower"], ["flatten", "Flatten"], ["smooth", "Smooth"], ["paint", "Paint ground"]];
     const S = {
       tool: "room",
@@ -4162,6 +5325,7 @@
       cut: "up",
       thin: true,
       light: innerWidth > 900,
+      el: { mode: "wire", dev: "walllamp" },
       terr: { op: "raise", layer: 1, size: 3, strength: 0.5 },
       pawn: false,
       pawnSpeed: 1,
@@ -4213,7 +5377,7 @@
       fp.lockFailed = true;
       toast("Mouse capture is blocked here: hold right-drag to look", true);
     });
-    const HINT = { piece: "Click to place a Valheim piece. Tab cycles snap mode; Z / X picks the ghost corner (Shift = free)", terrain: "Drag on the ground to sculpt; Shift lowers while raising", wall: "Drag between grid points to draw a wall", room: "Drag a rectangle to build a floored room", block: "Click a face to stamp blocks", carve: "Click blocks to carve them out, or a decoration to remove it", replace: "Click blocks to swap their material", paint: "Click to paint, Shift-click to paint a whole surface", decor: "Click a floor, wall, ceiling or tabletop", strike: "Click a block to damage it", repair: "Click a damaged block to repair it", interior: "Click open ground to generate a building with rooms, doors, furniture and game markers" };
+    const HINT = { electric: "Drag along a floor, wall or ceiling to run wire \xB7 R uses a device \xB7 U shows power", piece: "Click to place a Valheim piece. Tab cycles snap mode; Z / X picks the ghost corner (Shift = free)", terrain: "Drag on the ground to sculpt; Shift lowers while raising", wall: "Drag between grid points to draw a wall", room: "Drag a rectangle to build a floored room", block: "Click a face to stamp blocks", carve: "Click blocks to carve them out, or a decoration to remove it", replace: "Click blocks to swap their material", paint: "Click to paint, Shift-click to paint a whole surface", decor: "Click a floor, wall, ceiling or tabletop", strike: "Click a block to damage it", repair: "Click a damaged block to repair it", interior: "Click open ground to generate a building with rooms, doors, furniture and game markers" };
     const cycleSnap = () => {
       S.snap = SNAPS[(SNAPS.findIndex((x) => x[0] === S.snap) + 1) % SNAPS.length][0];
       lastKey = "";
@@ -4232,6 +5396,9 @@
       else S.r = (S.r + d + 4) % 4;
       lastKey = "";
     };
+    const EL_HINT = { wire: HINT.electric, wired: "Click a wall or block to run cable inside it \xB7 Shift = whole wall \xB7 Ctrl = strip", device: "Click a floor, wall or ceiling to place the device", use: "Click a switch, breaker, button, generator or light to use it" };
+    const netText = (n) => n ? ` \xB7 network ${Math.round(n.supply)}/${Math.round(n.demand)} W ${n.status}` : "";
+    const dragTool = () => S.tool === "wall" || S.tool === "room" || S.tool === "electric" && S.el.mode === "wire";
     world.on("change", (e) => {
       renderStats();
       if (e.terrain?.size || e.terrainAll) placeTrees();
@@ -4242,6 +5409,11 @@
         u.disabled = !world.undoStack.length;
         r.disabled = !world.redoStack.length;
       }
+      lastKey = "";
+    });
+    world.on("power", (e) => {
+      for (const t of e.tripped || []) toast(`Breaker tripped: ${Math.round(t.load)} W over its ${t.rating} W rating`, true);
+      renderStats();
       lastKey = "";
     });
     const LT = ["sun", "ambient", "exposure", "lampPower", "fog"];
@@ -4317,7 +5489,7 @@
         drag = null;
         return;
       }
-      if (!p.touch && e.button === 0 && (S.tool === "wall" || S.tool === "room")) p.dragging = startDrag(e.clientX, e.clientY);
+      if (!p.touch && e.button === 0 && dragTool()) p.dragging = startDrag(e.clientX, e.clientY);
       if (e.button === 0 && S.tool === "terrain") {
         stroke = { id: "stroke" + now(), t: 0 };
         p.sculpt = true;
@@ -4389,12 +5561,16 @@
       if (p.moved || p.b === 2) return;
       if (p.b === 1) {
         const h = pick(e.clientX, e.clientY);
+        if (S.tool === "electric" && removeWireAt(h)) {
+          renderUI();
+          return;
+        }
         if (h?.decorId != null) world.removeDecor(h.decorId);
         else if (h && !h.ground) world.carve([h.piece || h.edge || h.cell]);
         renderUI();
         return;
       }
-      if (p.touch && (S.tool === "wall" || S.tool === "room")) {
+      if (p.touch && dragTool()) {
         if (!drag) {
           if (startDrag(e.clientX, e.clientY)) {
             touchDrag = true;
@@ -4461,7 +5637,13 @@
       if (k === "e") rotate(-1);
       if (k === "i") {
         view.setIntegrity(!view.integrity);
+        if (view.integrity && elec.overlay) elec.setOverlay(false);
         renderUI();
+      }
+      if (k === "u") togglePower();
+      if (k === "r") {
+        const h = lastPrev?.h;
+        if (h?.decorId != null && grid2.def(h.decorId)) useDevice(h.decorId);
       }
       if (k === "k") cycleCut();
       if (k === "g") {

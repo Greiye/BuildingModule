@@ -54,7 +54,36 @@ export const DECOR = {
   mug:        { name: 'Mug',         rule: 'surface', r: 0.06, h: 0.12, price: 2 },
   books:      { name: 'Books',       rule: 'surface', r: 0.13, h: 0.15, price: 6 },
   pot:        { name: 'Small plant', rule: 'surface', r: 0.1,  h: 0.3,  price: 5 },
+  ...ELECTRIC_DECOR(),
 };
+
+// ---------------- electrical devices ----------------
+// Devices are decorations with an `elec` block, so they reuse decor placement, hosting (they fall when
+// their wall or floor goes), undo, save and pawn jobs. The power solver lives in core/Electric.js.
+//   source  watts while switched on (generator)      solar  watts × sunlight      mains  watts while the game's mains is up
+//   battery capacity (J) + rate (W) charge/discharge  load   watts drawn; light / door / tag for games
+//   switch  conducts while on      button  conducts for `hold` s after a press      breaker  trips above `rating` W downstream
+//   junction plain connector.      toggle: the Use action flips d.on.
+export const WIRE_PRICE = 1;      // per 0.5 m of surface wire or wired wall segment
+function ELECTRIC_DECOR() {
+  const e = (name, rule, extra, elec) => ({ name, rule, ...extra, elec });
+  return {
+    generator: e('Generator',      'floor',   { fp: [2, 2], h: 1.0, price: 150 },          { type: 'source', watts: 2000, toggle: true }),
+    solar:     e('Solar panel',    'floor',   { fp: [2, 2], h: 0.45, price: 120 },         { type: 'solar', watts: 600 }),
+    battery:   e('Battery bank',   'floor',   { fp: [1, 1], h: 0.9, price: 110 },          { type: 'battery', capacity: 600000, rate: 1000 }),
+    mains:     e('Mains hookup',   'wall',    { h: 0.4, price: 60 },                       { type: 'mains', watts: 5000 }),
+    switch:    e('Light switch',   'wall',    { h: 0.12, price: 8 },                       { type: 'switch', toggle: true }),
+    button:    e('Push button',    'wall',    { h: 0.12, price: 10 },                      { type: 'button', hold: 6 }),
+    breaker:   e('Breaker',        'wall',    { h: 0.35, price: 30 },                      { type: 'breaker', rating: 1500, toggle: true }),
+    junction:  e('Junction box',   'wall',    { h: 0.15, price: 5 },                       { type: 'junction' }),
+    lamp:      e('Ceiling lamp',   'ceiling', { h: 0.45, price: 25, glow: '#fff1c8' },     { type: 'load', watts: 60, light: true, toggle: true }),
+    walllamp:  e('Wall lamp',      'wall',    { h: 0.25, price: 20, glow: '#ffe7b0' },     { type: 'load', watts: 40, light: true, toggle: true }),
+    floodlight:e('Floodlight',     'floor',   { fp: [1, 1], h: 1.3, price: 45, glow: '#f4f8ff' }, { type: 'load', watts: 300, light: true, toggle: true }),
+    shutter:   e('Shutter door',   'floor',   { fp: [2, 1], h: 2.0, price: 70 },           { type: 'load', watts: 40, door: true }),
+    chargepad: e('Drone charger',  'floor',   { fp: [3, 3], h: 0.15, price: 140, glow: '#3de0ff' }, { type: 'load', watts: 800, tag: 'charger', toggle: true }),
+    terminal:  e('Terminal',       'floor',   { fp: [1, 1], h: 1.2, price: 90, glow: '#3de0ff' },  { type: 'load', watts: 150, tag: 'terminal', toggle: true }),
+  };
+}
 
 // ---------------- Valheim-style pieces ----------------
 // Local space: origin = collider centre, +Y up, +Z forward. snaps = local snap points; anchor lands on the

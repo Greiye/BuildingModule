@@ -12,7 +12,7 @@
    The game centres the footprint, puts the lowest point at ground level and turns the front to face
    the street, so the structure can sit anywhere in the sandbox. */
 import { CELL } from './catalog.js';
-import { K, EK, PK } from './BuildWorld.js';
+import { K, EK, PK, keyOf } from './BuildWorld.js';
 
 export const BUILDING_FORMAT = 'iron-sparrow-building';
 export const BUILDING_VERSION = 1;
@@ -63,7 +63,8 @@ export function extractStructure(world, keys = null) {
   full.walls = full.walls.filter(([x, y, z, a]) => keep.has(EK(x, y, z, a)));
   full.pieces = full.pieces.filter(([id]) => keep.has(PK(id)));
   const decorIds = new Set();
-  const hosted = (d) => (d.host?.decor != null ? decorIds.has(d.host.decor) : !!d.host?.cells?.length && d.host.cells.every((k) => keep.has(k)));
+  // decor standing on the ground (a generator beside the house) comes along when it is within 1 m of the building
+  const hosted = (d) => (d.host?.decor != null ? decorIds.has(d.host.decor) : d.host?.cells?.length ? d.host.cells.every((k) => keep.has(k)) : !!b && inside(b, d.pos, 1));
   // Decor can stand on decor (a lamp on a table): keep going until no more join.
   for (let more = true; more;) {
     more = false;
@@ -71,6 +72,10 @@ export function extractStructure(world, keys = null) {
   }
   full.decor = full.decor.filter((d) => decorIds.has(d.id));
   full.markers = b ? (full.markers || []).filter((m) => inside(b, m, 1)) : [];
+  // wiring: cable in kept blocks / walls, surface wire on kept hosts or on the ground near the building
+  if (full.wired) full.wired = full.wired.filter((it) => keep.has(keyOf(it)));
+  if (full.wires) full.wires = full.wires.filter(([x, y, z, h]) => (h === 0 ? !!b && inside(b, { x: (x + 0.5) * CELL, y: y * CELL, z: (z + 0.5) * CELL }, 1) : keep.has(keyOf(h))));
+  if (full.wires && !full.wires.length && !full.wired?.length) { delete full.wires; delete full.wired; }
   return full;
 }
 
@@ -102,7 +107,9 @@ export function toBuildingFile(world, { name, districts = null, front = null, we
   if (ds) for (const d of ds) if (!DISTRICTS.includes(d)) throw new Error(`Unknown district "${d}"`);
   const wt = Number(weight);
   if (!(wt > 0 && wt <= 100)) throw new Error('Weight must be above 0 and at most 100');
-  return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...(ds ? { districts: ds } : {}), front: f, weight: wt, world: save };
+  // electrical circuit table for game runtimes (core/PowerRuntime.js); optional, older readers ignore it
+  const power = world.power ? world.power.circuits(save.decor.map((d) => d.id)) : null;
+  return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...(ds ? { districts: ds } : {}), front: f, weight: wt, world: save, ...(power?.devices.length ? { power } : {}) };
 }
 
 /** File name for a building: "Burgh tenement" → "burgh-tenement.building.json". */

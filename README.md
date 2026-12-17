@@ -9,7 +9,8 @@ One building core for all of Mike's games. A single `BuildWorld` holds every kin
 | Free-placed snapping pieces (floors, walls, beams, poles, roofs, stairs) | Valheim | `piecePreview` → `placePiece`, `evaluatePiece` |
 | Terrain heightfield + paint layers | landscaping | `sculpt({ op: raise/lower/flatten/smooth/paint, x, z, radius, strength })` |
 | First-person walker | collision vs blocks, walls, pieces, furniture; terrain, gravity, jump, step-up | `new PlayerController(world)`, `update(dt, { forward, right, jump, sprint, yaw })`, `eye` |
-| Pawn builder | worker builds jobs over time | `new PawnBuilder(world)`, `enqueueCells / enqueuePiece / enqueueDecor`, `update(dt)`, `plan()` |
+| Pawn builder | worker builds jobs over time | `new PawnBuilder(world)`, `enqueueCells / enqueuePiece / enqueueDecor / enqueueWires / enqueueWired`, `update(dt)`, `plan()` |
+| Electrical | wires, generators, batteries, solar, switches, breakers, lights, doors | `wirePreview` → `placeWires`, `setWired`, `new PowerGrid(world)` (see below) |
 
 Pieces, blocks and walls support each other: a Valheim beam can rest on a stone block pillar, and a block can hang off the beam. Removing anything (or digging the terrain out from under it) recomputes support and collapses whatever falls below its material's minimum.
 
@@ -18,15 +19,18 @@ core/            engine-agnostic ES modules (Node, browser, workers)
   BuildWorld.js  the world: cells, edge walls, pieces, terrain, decor, physics, undo, raycast, save/load
   Terrain.js     editable heightfield + brushes
   BuildingFile.js export a structure as an Iron Sparrow building file
+  Electric.js    PowerGrid: networks, supply vs demand, batteries, breakers, circuit table
+  PowerRuntime.js few-KB runtime for games: drives an exported circuit table
   PawnBuilder.js worker AI: walks to each job and builds in support order
   PlayerController.js first-person walker (uses world.collidesBox)
   catalog.js     MATERIALS, STAMPS, DECOR, PIECES (pure data)
   math.js        vectors, OBB separating-axis test
-adapters/three/  ThreeBuildAdapter (everything visual), ThreePawn (GLB humanoid, procedural anim), DayNight (lighting rig)
+adapters/three/  ThreeBuildAdapter (everything visual), ThreePawn (GLB humanoid, procedural anim), DayNight (lighting rig),
+                 ThreeElectric (wires, device animation, power view), deviceMeshes (device models)
 assets/          soldier.gltf.json (glTF with embedded textures; source FBX + PNGs in assets/source)
 demo/seed.js     starter world
 index.html       sandbox
-tests/           node --test (24 tests)
+tests/           node --test (33 tests)
 ```
 
 ## Snap modes (pieces)
@@ -54,6 +58,52 @@ plan.game; // { rooms, doors, entrance, spawns, loot, objective, cover, nav }
 
 Themes: `tenement`, `outpost`, `nest`. The same seed always gives the same building. Every room is checked reachable on the nav grid, and the planner rerolls if one is not. The sandbox has an Interior tool (key `=`).
 
+## Electrical systems
+
+Power runs through its own graph next to the support graph. **Electric** tool (key **L**) in the sandbox:
+
+| Mode | What it does |
+|---|---|
+| Wire | Drag along a floor, wall, ceiling or the ground to run surface wire (0.5 m cells). Ctrl-drag removes. |
+| Wire in walls | Click a block or edge wall to run cable inside it, Sims-style (no visible wire). Shift = the whole wall, Ctrl = strip. |
+| Devices | Generator 2000 W, solar 600 W × daylight, battery bank (600 kJ, 1000 W), mains hookup 5000 W, light switch, push button (6 s), breaker (1500 W), junction box, ceiling / wall lamps, floodlight, shutter door, drone charger, terminal. |
+| Use | Click a switch, button, breaker, generator or light to flip it. **R** does the same with any tool, in first person too. |
+
+**U** toggles the power view: networks are cyan (live), amber (brownout), red (no supply) or grey (idle / off); everything unwired is greyed out.
+
+Rules:
+- Things connect when they touch: wire to wire (neighbouring cells), wire to the wired wall or block it lies on or runs past, wire to a device whose cells it passes through or touches, wired walls to wired walls, and devices to the wired wall or floor they hang on.
+- Each network balances supply against demand. Surplus charges batteries and a deficit drains them; whatever is still missing browns the network out (lights dim, doors need half power). Off switches, released buttons and tripped breakers break the circuit. A breaker trips when the loads on its side with no source of their own draw more than its rating.
+- Physics applies: wires and devices hang on blocks, walls, pieces or the ground. When those collapse, are carved or are dug out, the wires drop and everything downstream goes dark. Undo brings them back. Shutter doors stop blocking movement while they are open.
+- Solving only runs when something changes (placing, removing, switching, a collapse). Batteries, solar and buttons re-solve twice a second.
+- Saves stay `build-world` version 3 with optional `wires` and `wired` fields, so Iron Sparrow's current reader still loads them. Device state (switch positions, battery charge, trips) is saved with the device.
+
+```js
+import { PowerGrid } from './core/Electric.js';
+import { ThreeElectric } from './adapters/three/ThreeElectric.js';
+const grid = new PowerGrid(world);                       // re-solves on every world change
+const elec = new ThreeElectric({ THREE, scene, world, grid, view });
+world.on('power', ({ tripped }) => { /* lights changed, breakers tripped */ });
+const up = [0, 1, 0];
+world.placeWires(world.wirePreview(world.wireLine([0, 0, 2], [8, 0, 2], up), up));
+world.setWired(world.wallEdges([0, 1, 0], [8, 1, 0], 4));  // cable inside a wall
+grid.toggle(switchDecorId); grid.setSun(day); grid.setMains(false);
+// per frame
+grid.tick(dt); elec.setPlan(pawn.plan()); elec.update(dt);
+grid.lit(lampId); grid.level(id); grid.describe(id);     // queries
+```
+
+**In a game without the editor:** exported building files carry a `power` circuit table (devices with positions and watts, networks, and the loads each switch or breaker cuts). `core/PowerRuntime.js` drives it without wires or solving:
+
+```js
+import { PowerRuntime } from './core/PowerRuntime.js';
+const power = new PowerRuntime(file.power);
+power.on(({ id, powered }) => setLightVisible(id, powered));
+power.setControl(switchId, false);   // a player flips a switch or a hacker opens a breaker
+power.destroy(generatorId);          // a drone shot the generator
+power.update(dt);                    // releases push buttons
+```
+
 ## Export a building (Iron Sparrow building files)
 
 The sandbox's **Export building** button (under the stats) writes a `.building.json` file that Iron Sparrow's grid wards place at random in generated districts. Drop the file into Iron Sparrow's `src/world/buildings/` folder.
@@ -68,7 +118,7 @@ import { connectedStructure, toBuildingFile, buildingFileName } from './core/Bui
 const file = toBuildingFile(world, { name: 'Gatehouse', districts: ['market'], front: '-z', keys: connectedStructure(world, someKey) });
 ```
 
-Format: `{ format: "iron-sparrow-building", version: 1, name, districts?, front, weight, world: <build-world v3 save without terrain> }`.
+Format: `{ format: "iron-sparrow-building", version: 1, name, districts?, front, weight, world: <build-world v3 save without terrain>, power?: <circuit table> }`. Decor standing on the ground within 1 m of a picked building (for example its generator) comes along with it.
 
 ## Drop into a game (e.g. Iron Sparrow)
 

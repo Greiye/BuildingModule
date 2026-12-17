@@ -49,6 +49,18 @@ export class PawnBuilder {
     this.jobs.push({ id: this.nextJob++, label, todo: [{ type: 'decor', pv }], total: 1 });
     return pv;
   }
+  /** Queue surface wire (a validated world.wirePreview): laid cell by cell along the run. */
+  enqueueWires(pv, label = 'Wiring') {
+    if (!pv?.valid) return pv;
+    this.jobs.push({ id: this.nextJob++, label, todo: pv.add.map(w => ({ type: 'wire', wire: w })), total: pv.add.length });
+    return pv;
+  }
+  /** Queue cable inside blocks / edge walls. */
+  enqueueWired(items, label = 'Wiring walls') {
+    const todo = items.filter(it => { const c = this.world.node(keyOf(it)); return c && !c.e; }).map(it => ({ type: 'wired', item: it, key: keyOf(it) }));
+    if (todo.length) this.jobs.push({ id: this.nextJob++, label, todo, total: todo.length });
+    return { valid: todo.length > 0, count: todo.length };
+  }
   /**
    * Queue a pre-planned build (e.g. a generated interior): items in build order, each
    * { type: 'cell', item, m } or { type: 'decor', pv }. One undo group for the whole thing.
@@ -62,23 +74,26 @@ export class PawnBuilder {
 
   /** Blueprint for renderers: queued cells/edges, pieces, decor, and the item being built. */
   plan() {
-    const cells = [], pieces = [], decor = [];
+    const cells = [], pieces = [], decor = [], wires = [];
     for (const j of this.jobs) for (let i = 0; i < j.todo.length; i++) {
       const t = j.todo[i]; if (j === this.jobs[0] && i === 0) continue;
-      if (t.type === 'cell') cells.push(t.item); else if (t.type === 'piece') pieces.push(t.pv); else decor.push(t.pv);
+      if (t.type === 'cell') cells.push(t.item); else if (t.type === 'piece') pieces.push(t.pv); else if (t.type === 'wire') wires.push(t.wire); else if (t.type === 'wired') cells.push(t.item); else decor.push(t.pv);
     }
     const cur = this.jobs[0]?.todo[0];
-    return { cells, pieces, decor, active: cur ? { ...cur, m: cur.m ?? this.jobs[0].m, progress: this.state === 'build' ? this.progress : 0 } : null };
+    return { cells, pieces, decor, wires, active: cur ? { ...cur, m: cur.m ?? this.jobs[0].m, progress: this.state === 'build' ? this.progress : 0 } : null };
   }
   /** World point to build at. */
   _target(t) {
     if (t.type === 'cell') { const [x, y, z] = this.world.centre(t.key); return { x, y, z }; }
     if (t.type === 'piece') { const c = t.pv.obb.c; return { x: c.x, y: c.y, z: c.z }; }
+    if (t.type === 'wire') { const [x, y, z] = t.wire.c; return { x: (x + 0.5) * CELL, y: y * CELL, z: (z + 0.5) * CELL }; }
+    if (t.type === 'wired') { const [x, y, z] = this.world.centre(t.key); return { x, y, z }; }
     return { ...t.pv.pos };
   }
   _workTime(t, job) {
     if (t.type === 'piece') return 2.4 * (WORK[job.m] ?? 0.4) / 0.35;
     if (t.type === 'decor') return 1.4;
+    if (t.type === 'wire' || t.type === 'wired') return 0.25;
     return WORK[t.m ?? job.m] ?? 0.4;
   }
   /** Standing height under the pawn: highest floor below head height, else terrain. */
@@ -95,6 +110,8 @@ export class PawnBuilder {
       if (!ok && r.reason === 'Not enough support' && t.tries++ < 3) { job.todo.push(t); return 'retry'; }  // its support comes later
     }
     else if (t.type === 'piece') ok = !!w.placePiece(t.pv, { group });
+    else if (t.type === 'wire') ok = !!w.placeWires({ valid: true, add: [t.wire] }, { group });
+    else if (t.type === 'wired') ok = !!w.setWired([t.item], true, { group })?.cells.size;
     else {
       let pv = t.pv;
       if (pv.parentScratch != null) pv = { ...pv, host: { decor: job.remap?.get(pv.parentScratch) } };   // surface item → its real parent

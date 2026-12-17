@@ -92,6 +92,25 @@ export function buildSeed(w) {
   w.place(r(0, 7).map(y => [18, y, 4]), 'stone');
   w.place(r(19, 34).map(x => [x, 7, 4]), 'wood');
 
+  // electrics: generator, battery and solar outside the east wall feed a ground wire; the cable climbs
+  // the outside of the wall, passes through one wired wall segment, and inside runs breaker → switch →
+  // two wall lamps along the south wall. A floodlight and a drone charger hang off the yard wire.
+  const n = [0, 1, 0], E = [1, 0, 0], Wi = [-1, 0, 0], S = [0, 0, -1];
+  const wire = (a, b, nn) => { const pv = w.wirePreview(w.wireLine(a, b, nn), nn); if (pv.valid) w.placeWires(pv); return pv; };
+  const yard = (type, x, z, rot = 0) => w.placeDecor(w.decorPreview(type, { ground: true, cell: [0, -1, 0], normal: n, point: { x, y: 0, z } }, rot));
+  wire([12, 0, 1], [19, 0, 1], n);                  // yard run (on the ground)
+  yard('generator', 7.25, 1.25); yard('battery', 8.25, 1.25); yard('solar', 9.25, 1.25);
+  yard('floodlight', 9.75, 0.25); yard('chargepad', 10.75, 0.75);
+  wire([12, 1, 1], [12, 2, 1], E);                  // up the outside of the east wall
+  w.setWired([[X1 + 1, 1, 1, 1]]);                  // through the wall: one wired segment
+  wire([X1, 1, 1], [X1, 5, 1], Wi);                 // inside, up to 2.5 m
+  wall('breaker', [X1 + 1, 5, 2, 1], Wi);
+  wire([X1, 5, 3], [X1, 5, 5], Wi);
+  wall('switch', [X1 + 1, 5, 6, 1], Wi);
+  wire([X1, 5, 7], [X1, 5, Z1], Wi);
+  wire([0, 5, Z1], [X1 - 1, 5, Z1], S);             // along the inside of the south wall
+  for (const x of [2, 9]) wall('walllamp', [x, 5, Z1 + 1, 0], S);
+
   w.undoStack.length = 0; w.redoStack.length = 0;
   return w;
 }
