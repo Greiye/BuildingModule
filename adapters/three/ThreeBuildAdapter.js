@@ -3,6 +3,7 @@
 // collapse debris. THREE is injected, so it works with any r12x+ build.
 import { CELL, K, unK, unEK, supportColor, LAYERS } from '../../core/BuildWorld.js';
 import { buildDevice } from './deviceMeshes.js';
+import { previewWorldVines } from '../../core/Vines.js';
 
 export class ThreeBuildAdapter {
   constructor({ THREE, scene, world }) {
@@ -14,6 +15,7 @@ export class ThreeBuildAdapter {
     this.inst = {}; this.dirty = true;
     this.integrity = false; this.cut = { mode: 'up', x: 0, y: 0, z: 0, yaw: 0 };
     this.decorGroups = new Map();
+    this.vines = { on: false, level: 1, seed: 1, mesh: null, dirty: false, stale: true, strips: [], wait: 0, count: 0 };
     this.debris = []; this.falling = [];
     this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.s = new THREE.Vector3(); this.c = new THREE.Color();
     this.tex = {};
@@ -259,7 +261,7 @@ export class ThreeBuildAdapter {
   setOverlay(fn) { this.overlay = fn || null; this.dirty = true; }
   setCutaway(mode, focus, yaw) {
     const c = this.cut, moved = Math.abs(c.yaw - yaw) > 0.04 || Math.hypot(c.x - focus.x, c.y - focus.y, c.z - focus.z) > 0.2;
-    if (c.mode !== mode || (mode !== 'up' && moved)) { Object.assign(c, { mode, x: focus.x, y: focus.y, z: focus.z, yaw }); this.dirty = true; this.decorDirty = true; }
+    if (c.mode !== mode || (mode !== 'up' && moved)) { Object.assign(c, { mode, x: focus.x, y: focus.y, z: focus.z, yaw }); this.dirty = true; this.decorDirty = true; this.vines.dirty = true; }
   }
   hiddenAt(x, y, z) {
     const c = this.cut; if (c.mode === 'up') return false;
@@ -269,6 +271,7 @@ export class ThreeBuildAdapter {
     return (x - c.x) * Math.sin(c.yaw) + (z - c.z) * Math.cos(c.yaw) > -0.6;
   }
   _onChange(e) {
+    Object.assign(this.vines, { dirty: true, stale: true, wait: 0.35 }); // regrown once edits settle
     this.dirty = true;
     for (const b of e.collapsed || []) if (b.piece) this._dropPiece(b.k); else this._spawnDebris(b);
     for (const d of e.fell || []) this._dropDecor(d.id);
@@ -452,6 +455,61 @@ export class ThreeBuildAdapter {
     return out;
   }
 
+  // ---------- vines ----------
+  /** Hanging vines along wall tops, rims and ceiling edges (core/Vines.js, the rules Iron Sparrow grows
+      them by). level: the building file's "vines" (0..2); seed: any integer. One merged, alpha-tested mesh. */
+  setVines({ on = this.vines.on, level = this.vines.level, seed = this.vines.seed } = {}) {
+    const v = this.vines;
+    if (on === v.on && level === v.level && seed === v.seed) return;
+    Object.assign(v, { on, level, seed, dirty: true, stale: true, wait: 0 });
+    if (v.mesh) v.mesh.visible = on;
+  }
+  _vineTexture() {
+    if (this._vineTex) return this._vineTex;
+    const s = 128, c = document.createElement('canvas'); c.width = c.height = s;
+    const g = c.getContext('2d');
+    let seed = 7; const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 9; i++) { // tendrils from the top edge down, leaves along them
+      let x = (i + 0.3 + r() * 0.4) * s / 9, y = 0; const end = s * (0.55 + r() * 0.45);
+      g.strokeStyle = 'rgba(70,90,40,1)'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, 0);
+      while (y < end) {
+        y += 6; x += (r() - 0.5) * 5; g.lineTo(x, y);
+        if (r() < 0.8) { g.save(); g.translate(x, y); g.rotate((r() - 0.5) * 2.4); g.fillStyle = `hsl(${88 + r() * 30},${40 + r() * 20}%,${30 + r() * 22}%)`; g.beginPath(); g.ellipse(4 * (r() < 0.5 ? -1 : 1), 0, 6, 3.2, 0, 0, Math.PI * 2); g.fill(); g.restore(); }
+      }
+      g.stroke();
+    }
+    const t = new this.T.CanvasTexture(c); t.wrapS = this.T.RepeatWrapping; t.anisotropy = 4;
+    return (this._vineTex = t);
+  }
+  _buildVines() {
+    const T = this.T, v = this.vines; v.dirty = false;
+    if (v.stale) { v.strips = previewWorldVines(this.world, { level: v.level, seed: v.seed }); v.stale = false; } // the cutaway only re-filters
+    const strips = v.strips.filter(st => !this.hiddenAt(st.x, st.y - 0.1, st.z));
+    v.count = strips.length;
+    const pos = [], nor = [], uv = [], col = [], idx = [];
+    for (const st of strips) {
+      const th = Math.atan2(st.nx, st.nz), ct = Math.cos(th), sn = Math.sin(th), ph = (st.x + st.z) * 3, base = pos.length / 3;
+      const n = Math.sin(st.x * 12.9898 + st.z * 78.233 + st.y) * 43758.5453, f = n - Math.floor(n);
+      const tint = new T.Color().setHSL(0.23 + f * 0.05, 0.28, 0.66 + (n * 7 - Math.floor(n * 7)) * 0.3);
+      for (let j = 0; j <= 3; j++) for (let i = 0; i <= 1; i++) {
+        let ly = -j / 3 * st.len;
+        const lx = (i - 0.5) * st.w * (0.75 + 0.25 * Math.sin(ly * 2 + ph));       // ragged outline
+        if (j === 3) ly += (0.5 + 0.5 * Math.sin(lx * 5 + ph)) * Math.min(0.5, st.len * 0.3); // uneven tips
+        pos.push(st.x + lx * ct, st.y + ly, st.z - lx * sn); nor.push(st.nx, 0, st.nz);
+        uv.push(i * st.w / 1.5, 1 + ly / 3); col.push(tint.r, tint.g, tint.b);
+      }
+      for (let j = 0; j < 3; j++) { const a = base + j * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    }
+    if (!v.mesh) {
+      v.mesh = new T.Mesh(new T.BufferGeometry(), new T.MeshStandardMaterial({ map: this._vineTexture(), vertexColors: true, alphaTest: 0.5, side: T.DoubleSide, roughness: 0.95 }));
+      v.mesh.castShadow = true; v.mesh.raycast = () => {}; this.scene.add(v.mesh);
+    }
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
+    g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new T.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+    v.mesh.geometry.dispose(); v.mesh.geometry = g; v.mesh.visible = v.on;
+  }
+
   // ---------- debris ----------
   _spawnDebris(b) {
     if (this.debris.length >= 2048) return;
@@ -467,6 +525,7 @@ export class ThreeBuildAdapter {
     if (this.dirty) this.rebuild();
     if (this._markers?.visible) for (const o of this._markers.children) if (o.userData.spin) o.rotation.y += dt * 1.6;
     if (this.decorDirty) this._applyDecorCut();
+    if (this.vines.dirty && this.vines.on && (this.vines.wait -= dt) <= 0) this._buildVines();
     const im = this._debris, { m4, q, v, s, c } = this, e = new this.T.Euler();
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i]; d.t += dt; if (d.t < 0) continue;
