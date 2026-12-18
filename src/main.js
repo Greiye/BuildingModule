@@ -10,6 +10,7 @@ import { PowerGrid } from '../core/Electric.js';
 import { ThreeElectric } from '../adapters/three/ThreeElectric.js';
 import { planInterior, buildInterior, THEMES } from '../core/InteriorGen.js';
 import { connectedStructure, boundsOf, toBuildingFile, buildingFileName, measureSave, guessFront, extractStructure, DISTRICTS } from '../core/BuildingFile.js';
+import { VINE_LEVELS } from '../core/Vines.js';
 import soldier from '../assets/soldier.gltf.json';
 {
 const THREE = window.THREE, $ = id => document.getElementById(id);
@@ -58,7 +59,8 @@ const TERR = [['raise', 'Raise'], ['lower', 'Lower'], ['flatten', 'Flatten'], ['
 const S = { tool: 'room', mat: 'plaster', stamp: 'b1', decor: 'table', piece: 'floor', yaw: 0, paint: PAINT[0], h: 6, r: 0, cut: 'up', thin: true, light: innerWidth > 900,
   el: { mode: 'wire', dev: 'walllamp' },
   terr: { op: 'raise', layer: 1, size: 3, strength: 0.5 }, pawn: false, pawnSpeed: 1, fp: false, snap: 'auto', corner: 0,
-  gen: { theme: 'tenement', size: [16, 12], floors: 1, seed: (Math.random() * 1e6) | 0, markers: true } };
+  gen: { theme: 'tenement', size: [16, 12], floors: 1, seed: (Math.random() * 1e6) | 0, markers: true },
+  vines: { on: true, level: 1, seed: 1 } };
 const GEN_SIZES = [[12, 10], [16, 12], [20, 16]];
 const SNAPS = [['auto', 'Auto snap'], ['point', 'Ghost corner'], ['grid', 'Grid'], ['free', 'Free']];
 const player = new PlayerController(world, { pos: { x: 3, y: 0, z: 7 } });
@@ -92,7 +94,7 @@ function renderUI() {
     `<span class="sep"></span>` + btn('fpBtn', 'First person', S.fp, '<kbd>F</kbd>') + btn('pawnBtn', 'Pawn build', S.pawn, '<kbd>P</kbd>') + (S.pawn || pawn.busy ? btn('pawnSpd', `Speed ${S.pawnSpeed}×`, false) + `<button id="pawnStop" ${pawn.busy ? '' : 'disabled'}>Clear jobs</button>` : '') +
     `<span class="sep"></span><button id="rot" aria-label="Rotate">⟳ <kbd>Q/E</kbd></button>` +
     `<button id="undo" ${world.undoStack.length ? '' : 'disabled'}>Undo</button><button id="redo" ${world.redoStack.length ? '' : 'disabled'}>Redo</button>` +
-    btn('cut', cutL, S.cut !== 'up', '') + btn('integ', 'Integrity', view.integrity) + btn('powBtn', 'Power', elec.overlay, '<kbd>U</kbd>') + btn('lightBtn', 'Light', S.light);
+    btn('cut', cutL, S.cut !== 'up', '') + btn('integ', 'Integrity', view.integrity) + btn('powBtn', 'Power', elec.overlay, '<kbd>U</kbd>') + btn('lightBtn', 'Light', S.light) + btn('vineBtn', 'Vines', S.vines.on, '<kbd>V</kbd>');
   let ctx = '';
   if (S.tool === 'wall' || S.tool === 'room') ctx = [2, 4, 6, 8].map(h => btn('h-' + h, `${h * CELL} m tall`, S.h === h)).join('') + '<span class="sep"></span>' + btn('th-1', `Edge walls ${world.thin} m`, S.thin) + btn('th-0', `Block walls ${CELL} m`, !S.thin);
   else if (['block', 'carve', 'replace', 'paint'].includes(S.tool)) ctx = STAMPS.map(id => btn('s-' + id, world.stamps[id].name, S.stamp === id)).join('');
@@ -120,6 +122,7 @@ function renderUI() {
   $('powBtn').onclick = togglePower;
   if ($('th-1')) { $('th-1').onclick = () => { S.thin = true; renderUI(); }; $('th-0').onclick = () => { S.thin = false; renderUI(); }; }
   $('lightBtn').onclick = () => { S.light = !S.light; renderLight(); renderUI(); };
+  $('vineBtn').onclick = toggleVines;
   $('pawnBtn').onclick = togglePawn; $('fpBtn').onclick = toggleFP;
   if ($('pawnSpd')) $('pawnSpd').onclick = () => { S.pawnSpeed = { 1: 3, 3: 10, 10: 1 }[S.pawnSpeed]; pawn.timeScale = S.pawnSpeed; renderUI(); };
   if ($('pawnStop')) $('pawnStop').onclick = () => { pawn.cancel(); toast('Jobs cleared'); renderUI(); };
@@ -187,6 +190,8 @@ function useDevice(id) {
 const dragTool = () => S.tool === 'wall' || S.tool === 'room' || (S.tool === 'electric' && S.el.mode === 'wire');
 /** Removes the wire in front of the face the user points at, if any. */
 function removeWireAt(h) { const t = h && !h.decorId && target(h); if (t && world.wires.has(K(...t))) { world.removeWires([t]); return true; } return false; }
+function syncVines() { view.setVines(S.vines); }
+function toggleVines() { S.vines.on = !S.vines.on; syncVines(); renderUI(); if (EX.open) renderExport(); toast(S.vines.on ? 'Vines shown (as the game grows them)' : 'Vines hidden'); }
 function cycleCut() { S.cut = { up: 'cut', cut: 'down', down: 'up' }[S.cut]; renderUI(); }
 function undo() { if (world.undo()) toast('Undone'); renderUI(); }
 function redo() { if (world.redo()) toast('Redone'); renderUI(); }
@@ -252,6 +257,8 @@ function renderExport() {
   <label>Door side (faces the street)<select id="ex-front">${Object.entries(FRONT_LABEL).map(([v, l]) => `<option value="${v}"${EX.front === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
   <div><div>Districts <span class="dim">(none ticked: anywhere)</span></div><div class="chks ex-d">${DISTRICTS.map(d => `<label class="chk"><input type="checkbox" data-d="${d}"${EX.districts.has(d) ? ' checked' : ''}> ${d[0].toUpperCase() + d.slice(1)}</label>`).join('')}</div></div>
   <label>Pick weight <output>${EX.weight}</output><input type="range" id="ex-weight" min="0.25" max="4" step="0.25" value="${EX.weight}"></label>
+  <label>Vines <span class="dim">(how overgrown the game grows it)</span><select id="ex-vines">${Object.entries(VINE_LEVELS).sort((a, b) => a[0] - b[0]).map(([v, l]) => `<option value="${v}"${S.vines.level === +v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+  <div class="presets two-b">${btn('ex-vshow', S.vines.on ? 'Hide vines' : 'Show vines', S.vines.on)}${btn('ex-vseed', 'Reroll vines')}</div>
   <button id="ex-go">Download ${esc(buildingFileName(EX.name))}</button>`;
   $('ex-x').onclick = () => openExport(false);
   $('ex-all').onclick = () => { EX.keys = null; EX.pick = false; lastKey = ''; renderExport(); exHighlight(); };
@@ -260,6 +267,9 @@ function renderExport() {
   $('ex-front').onchange = e => { EX.front = e.target.value; renderExport(); };
   el.querySelectorAll('.ex-d input').forEach(c => c.onchange = () => { c.checked ? EX.districts.add(c.dataset.d) : EX.districts.delete(c.dataset.d); });
   $('ex-weight').oninput = e => { EX.weight = +e.target.value; e.target.previousSibling.textContent = EX.weight; };
+  $('ex-vines').onchange = e => { S.vines.level = +e.target.value; if (!S.vines.on && S.vines.level > 0) S.vines.on = true; syncVines(); renderUI(); renderExport(); };
+  $('ex-vshow').onclick = toggleVines;
+  $('ex-vseed').onclick = () => { S.vines.seed = (S.vines.seed * 48271 + 11) % 2147483647; S.vines.on = true; syncVines(); renderUI(); renderExport(); };
   $('ex-go').onclick = downloadBuilding;
   exSummary();
 }
@@ -281,7 +291,7 @@ function exportPickAt(h) {
 }
 function downloadBuilding() {
   let file;
-  try { file = toBuildingFile(world, { name: EX.name, districts: [...EX.districts], front: EX.front === 'auto' ? null : EX.front, weight: EX.weight, keys: exKeys() }); }
+  try { file = toBuildingFile(world, { name: EX.name, districts: [...EX.districts], front: EX.front === 'auto' ? null : EX.front, weight: EX.weight, vines: S.vines.level, keys: exKeys() }); }
   catch (err) { return toast(err.message, true); }
   const name = buildingFileName(file.name), url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -708,6 +718,7 @@ addEventListener('keydown', e => {
   if (k === 'u') togglePower();
   if (k === 'r') { const h = lastPrev?.h; if (h?.decorId != null && grid.def(h.decorId)) useDevice(h.decorId); }
   if (k === 'k') cycleCut();
+  if (k === 'v') toggleVines();
   if (k === 'g') { S.mat = MATS[(MATS.indexOf(S.mat) + 1) % MATS.length]; renderUI(); }
   if (k === 'escape') { drag = null; touchDrag = false; view.ghostCells(null); }
   if (k === 'p') togglePawn();
@@ -759,6 +770,7 @@ function statusPawn(m) { if (m === pawnMsg) return; pawnMsg = m; const el = $('p
 function start(data) {
   if (data?.world) { world.load(data.world); Object.assign(S, data.S || {}); if (data.cam) Object.assign(cam, data.cam, { t: new THREE.Vector3(...data.cam.t) }); }
   else { buildSeed(world); world.load(world.serialize()); }
+  S.vines ||= { on: true, level: 1, seed: 1 }; syncVines();
   S.gen ||= { theme: 'tenement', size: [16, 12], floors: 1, seed: 1, markers: true }; view.setMarkers(world.markers, S.gen.markers);
   placeTrees(); pawn.timeScale = S.pawnSpeed;
   if (data?.light) rig.set(data.light);

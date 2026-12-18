@@ -7,6 +7,7 @@
        "districts": ["residential", "market"],   // where it may stand (omit: anywhere)
        "front": "-z",                            // the side with the door, faces the street ("-z" "+z" "-x" "+x")
        "weight": 1,                              // relative pick chance in its pool
+       "vines": 1,                               // how overgrown (0 none, 1 normal, 2 heavy; omit: 1), see core/Vines.js
        "world": { ...BuildWorld.serialize({ terrain: false }) }   // format "build-world", version 3
      }
    The game centres the footprint, puts the lowest point at ground level and turns the front to face
@@ -96,7 +97,7 @@ export function measureSave(world, keys = null, front = '-z') {
 }
 
 /** Build the building file. Throws when there is nothing to export or an option is out of range. */
-export function toBuildingFile(world, { name, districts = null, front = null, weight = 1, keys = null } = {}) {
+export function toBuildingFile(world, { name, districts = null, front = null, weight = 1, vines = null, keys = null } = {}) {
   const save = extractStructure(world, keys);
   if (!save.cells.length && !save.walls.length && !save.pieces.length) throw new Error('Nothing to export: the selection has no blocks, walls or pieces');
   const nm = String(name ?? '').trim();
@@ -107,9 +108,11 @@ export function toBuildingFile(world, { name, districts = null, front = null, we
   if (ds) for (const d of ds) if (!DISTRICTS.includes(d)) throw new Error(`Unknown district "${d}"`);
   const wt = Number(weight);
   if (!(wt > 0 && wt <= 100)) throw new Error('Weight must be above 0 and at most 100');
+  const vn = vines == null ? null : Number(vines);
+  if (vn != null && !(vn >= 0 && vn <= 2)) throw new Error('Vines must be from 0 to 2');
   // electrical circuit table for game runtimes (core/PowerRuntime.js); optional, older readers ignore it
   const power = world.power ? world.power.circuits(save.decor.map((d) => d.id)) : null;
-  return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...(ds ? { districts: ds } : {}), front: f, weight: wt, world: save, ...(power?.devices.length ? { power } : {}) };
+  return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...(ds ? { districts: ds } : {}), front: f, weight: wt, ...(vn != null ? { vines: vn } : {}), world: save, ...(power?.devices.length ? { power } : {}) };
 }
 
 /** File name for a building: "Burgh tenement" → "burgh-tenement.building.json". */

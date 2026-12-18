@@ -12,6 +12,7 @@
     "./three/daynight": "./adapters/three/DayNight.js",
     "./interior": "./core/InteriorGen.js",
     "./electric": "./core/Electric.js",
+    "./vines": "./core/Vines.js",
     "./power-runtime": "./core/PowerRuntime.js",
     "./three/electric": "./adapters/three/ThreeElectric.js"
   },
