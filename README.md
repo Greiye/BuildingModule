@@ -100,7 +100,8 @@ grid.lit(lampId); grid.level(id); grid.describe(id);     // queries
 import { PowerRuntime } from './core/PowerRuntime.js';
 const power = new PowerRuntime(file.power);
 power.on(({ id, powered }) => setLightVisible(id, powered));
-power.setControl(switchId, false);   // a player flips a switch or a hacker opens a breaker
+power.use(switchId);                 // the Use action: switches, breakers, buttons, generators
+power.setControl(switchId, false);   // or set a control directly
 power.destroy(generatorId);          // a drone shot the generator
 power.update(dt);                    // releases push buttons
 ```
@@ -122,7 +123,7 @@ import { connectedStructure, toBuildingFile, buildingFileName } from './core/Bui
 const file = toBuildingFile(world, { name: 'Gatehouse', districts: ['market'], front: '-z', keys: connectedStructure(world, someKey) });
 ```
 
-Format: `{ format: "iron-sparrow-building", version: 1, name, districts?, front, weight, vines?, world: <build-world v3 save without terrain>, power?: <circuit table>, fittings?: <baked furniture> }`. `fittings` holds the decor as coloured primitives plus collision boxes (`adapters/three/bakeFittings.js`, `decorSolids`), so the game draws the furniture without this module's catalog; lamps export lit or unlit as they stand, and shutter doors export open. Decor standing on the ground within 1 m of a picked building (for example its generator) comes along with it.
+Format: `{ format: "iron-sparrow-building", version: 1, name, districts?, front, weight, vines?, world: <build-world v3 save without terrain>, power?: <circuit table>, fittings?: <baked furniture> }`. `fittings` holds the decor as coloured primitives plus collision boxes (`adapters/three/bakeFittings.js`, `decorSolids`), so the game draws the furniture without this module's catalog; `fittings.live` lists the parts that follow the power (bulbs, status lights, switch levers), so a game can light them from `PowerRuntime`; shutter doors export open. Decor standing on the ground within 1 m of a picked building (for example its generator) comes along with it.
 
 ## Vines
 

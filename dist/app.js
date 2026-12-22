@@ -4312,9 +4312,27 @@
       for (const [o, st] of base.state) if (st.level > 0.05) lit.add(o);
       for (const [o, st] of base.state) {
         if (keep && !keep.has(o)) continue;
-        const d = w.decor.get(o), e = w.decorDefs[d.type].elec;
+        const d = w.decor.get(o), def = w.decorDefs[d.type], e = def.elec;
         const on = e.type === "breaker" ? !d.trip : e.type === "button" ? false : d.on !== false;
-        devices.push({ id: o, type: d.type, kind: e.type, net: st.net, watts: e.watts ?? 0, rating: e.rating, capacity: e.capacity, rate: e.rate, hold: e.hold, light: !!e.light, door: !!e.door, tag: e.tag, on, pos: { ...d.pos }, yaw: d.yaw });
+        devices.push({
+          id: o,
+          type: d.type,
+          kind: e.type,
+          net: st.net,
+          watts: e.watts ?? 0,
+          rating: e.rating,
+          capacity: e.capacity,
+          rate: e.rate,
+          hold: e.hold,
+          light: !!e.light,
+          door: !!e.door,
+          tag: e.tag,
+          on,
+          pos: { ...d.pos },
+          yaw: d.yaw,
+          mount: def.rule,
+          size: def.fp ? [def.fp[0] * CELL, def.h, def.fp[1] * CELL] : [0.3, def.h, 0.2]
+        });
         if (e.type === "switch" || e.type === "button" || e.type === "breaker") {
           const r = this.solve({ dry: true, open: /* @__PURE__ */ new Set([o]), close: new Set([...ctl].filter((c) => c !== o)) }), cuts = [];
           for (const [o2, st2] of r.state) if (lit.has(o2) && st2.level <= 0.05 && w.decorDefs[w.decor.get(o2).type].elec.type === "load" && (!keep || keep.has(o2))) cuts.push(o2);
@@ -4336,6 +4354,7 @@
 
   // adapters/three/ThreeElectric.js
   var COL = { live: "#36d6ff", brownout: "#ffc83d", dead: "#ff5a4d", idle: "#8a8f96", off: "#8a8f96", dim: "#3b4048", copper: "#b87333" };
+  var LEVER = { closed: -0.55, open: 0.55 };
   var LED = { ok: "#4cd964", warn: "#ffc83d", bad: "#ff3b30", off: "#2a2d31" };
   var ThreeElectric = class {
     constructor({ THREE, scene, world, grid: grid2, view }) {
@@ -4519,7 +4538,7 @@
         const P = this._parts(grp), st = g.state.get(id), lvl = st?.level ?? 0, on = st?.on ?? true;
         const glowOn = on && lvl > 0.05 && e.type === "load";
         for (const m of P.glow) m.emissiveIntensity = glowOn ? 1.4 * gm * Math.min(1, lvl) * (e.tag ? 0.9 : 1) : 0;
-        for (const o of P.lever) o.rotation.x = (e.type === "breaker" ? !d.trip : d.on !== false) ? -0.55 : 0.55;
+        for (const o of P.lever) o.rotation.x = (e.type === "breaker" ? !d.trip : d.on !== false) ? LEVER.closed : LEVER.open;
         for (const o of P.button) o.position.z = st?.conducts ? 0.018 : 0.03;
         for (const o of P.spin) if (e.type === "source" && d.on !== false) o.rotation.x += dt * 22;
         for (const o of P.panel) {
@@ -4562,7 +4581,7 @@
   var r3 = (v) => Math.round(v * 1e3) / 1e3 || 0;
   var r42 = (v) => Math.round(v * 1e4) / 1e4 || 0;
   function bakeFittings({ THREE, view, ids, lit = () => true }) {
-    const colors = [], parts = [], index = /* @__PURE__ */ new Map();
+    const colors = [], parts = [], live = [], index = /* @__PURE__ */ new Map();
     const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
     const colour = (hex) => {
       if (!index.has(hex)) {
@@ -4571,23 +4590,33 @@
       }
       return index.get(hex);
     };
+    const put = (o, hex, glow) => {
+      const kind = DIMS[o.geometry.type];
+      o.matrixWorld.decompose(p, q, s);
+      return parts.push([kind[0], colour(hex), glow ? 1 : 0, ...p.toArray().map(r3), r42(q.x), r42(q.y), r42(q.z), r42(q.w), ...kind[1](o.geometry.parameters).map(r3)]) - 1;
+    };
     const walk = (o, id, elec) => {
-      if (o.userData.part === "panel") return;
-      const kind = o.isMesh && DIMS[o.geometry.type];
-      if (kind) {
-        const m = o.material, glows = m.userData.elecGlow ? lit(id) : !elec && !!m.userData.glow;
-        o.matrixWorld.decompose(p, q, s);
-        parts.push([
-          kind[0],
-          colour(glows ? "#" + m.emissive.getHexString() : "#" + m.color.getHexString()),
-          glows ? 1 : 0,
-          ...p.toArray().map(r3),
-          r42(q.x),
-          r42(q.y),
-          r42(q.z),
-          r42(q.w),
-          ...kind[1](o.geometry.parameters).map(r3)
-        ]);
+      const tag = o.userData.part;
+      if (tag === "panel") return;
+      if (o.isMesh && DIMS[o.geometry.type]) {
+        const m = o.material, body = "#" + m.color.getHexString();
+        if (tag === "lever") {
+          const now = o.rotation.x, c = colour(body);
+          for (const [x, on, off] of [[LEVER.closed, c, -1], [LEVER.open, -1, c]]) {
+            o.rotation.x = x;
+            o.updateWorldMatrix(false, false);
+            live.push([put(o, body, false), id, 1, on, off]);
+          }
+          o.rotation.x = now;
+          o.updateWorldMatrix(false, false);
+        } else if (tag === "led") live.push([put(o, LED.off, false), id, 0, colour(LED.ok), colour(elec.type === "breaker" ? LED.bad : LED.off)]);
+        else if (m.userData.elecGlow) {
+          const on = "#" + m.emissive.getHexString(), lights = lit(id);
+          live.push([put(o, lights ? on : body, lights), id, 0, colour(on), colour(body)]);
+        } else {
+          const glows = !elec && !!m.userData.glow;
+          put(o, glows ? "#" + m.emissive.getHexString() : body, glows);
+        }
       }
       for (const c of o.children) walk(c, id, elec);
     };
@@ -4596,9 +4625,9 @@
       const g = view.decorGroups.get(id), d = view.world.decor.get(id);
       if (!g || !d) continue;
       g.updateWorldMatrix(true, true);
-      walk(g, id, !!view.world.decorDefs[d.type].elec);
+      walk(g, id, view.world.decorDefs[d.type].elec);
     }
-    return parts.length ? { colors, parts } : null;
+    return parts.length ? { colors, parts, ...live.length ? { live } : {} } : null;
   }
 
   // assets/soldier.gltf.json

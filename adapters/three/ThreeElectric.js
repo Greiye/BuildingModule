@@ -5,7 +5,8 @@
 import { CELL, K, unK } from '../../core/BuildWorld.js';
 
 const COL = { live: '#36d6ff', brownout: '#ffc83d', dead: '#ff5a4d', idle: '#8a8f96', off: '#8a8f96', dim: '#3b4048', copper: '#b87333' };
-const LED = { ok: '#4cd964', warn: '#ffc83d', bad: '#ff3b30', off: '#2a2d31' };
+export const LEVER = { closed: -0.55, open: 0.55 };   // switch and breaker lever tilt, radians
+export const LED = { ok: '#4cd964', warn: '#ffc83d', bad: '#ff3b30', off: '#2a2d31' };
 
 export class ThreeElectric {
   constructor({ THREE, scene, world, grid, view }) {
@@ -131,7 +132,7 @@ export class ThreeElectric {
       const P = this._parts(grp), st = g.state.get(id), lvl = st?.level ?? 0, on = st?.on ?? true;
       const glowOn = on && lvl > 0.05 && (e.type === 'load');
       for (const m of P.glow) m.emissiveIntensity = glowOn ? 1.4 * gm * Math.min(1, lvl) * (e.tag ? 0.9 : 1) : 0;
-      for (const o of P.lever) o.rotation.x = (e.type === 'breaker' ? !d.trip : d.on !== false) ? -0.55 : 0.55;
+      for (const o of P.lever) o.rotation.x = (e.type === 'breaker' ? !d.trip : d.on !== false) ? LEVER.closed : LEVER.open;
       for (const o of P.button) o.position.z = st?.conducts ? 0.018 : 0.03;
       for (const o of P.spin) if (e.type === 'source' && d.on !== false) o.rotation.x += dt * 22;
       for (const o of P.panel) {   // roll-up shutter: the panel shrinks up into its header
