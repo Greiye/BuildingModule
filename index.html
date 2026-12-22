@@ -54,7 +54,7 @@ kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line)
 #export .two-b{display:grid;grid-template-columns:1fr 1fr;gap:4px}#export .two-b button{justify-content:center;min-height:36px;padding:0 4px}
 #export .ex-sum{color:var(--ink);font-variant-numeric:tabular-nums}#export .ex-sum b{font-weight:600}
 #export .chks{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:2px}#export .chk{display:flex;gap:6px;align-items:center;cursor:pointer;color:var(--ink)}
-#export .dim{color:var(--dim)}#export #ex-go{justify-content:center;border-color:var(--rune)}
+#export .dim{color:var(--dim)}#export{z-index:3}#export .ex-act{display:grid;gap:4px}#export #ex-go,#export #ex-test{justify-content:center;overflow-wrap:anywhere}#export #ex-test{border-color:var(--rune)}
 @media(max-width:700px){#export{left:16px;right:16px;width:auto;top:calc(env(safe-area-inset-top,0px) + 150px);max-height:calc(100vh - 380px)}}
 @media(max-width:700px){#light{left:16px;right:16px;width:auto;top:calc(env(safe-area-inset-top,0px) + 150px);max-height:calc(100vh - 380px)}}
 @media(max-width:700px){.keys{display:none}h1{font-size:16px;margin:0}#stats{font-size:12px}#status{font-size:13px}}

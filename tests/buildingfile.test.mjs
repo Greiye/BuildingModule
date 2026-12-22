@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BuildWorld, K } from '../core/BuildWorld.js';
+import { buildSeed } from '../demo/seed.js';
 import { planInterior, buildInterior } from '../core/InteriorGen.js';
-import { connectedStructure, extractStructure, toBuildingFile, buildingFileName, measureSave, guessFront, BUILDING_FORMAT } from '../core/BuildingFile.js';
+import { connectedStructure, extractStructure, toBuildingFile, buildingFileName, measureSave, guessFront, decorSolids, findDoorway, BUILDING_FORMAT } from '../core/BuildingFile.js';
 
 const two = () => {
   const w = new BuildWorld();
@@ -72,4 +73,37 @@ test('an interior keeps its decor and markers and takes its door side from the e
 test('buildingFileName', () => {
   assert.equal(buildingFileName('Burgh tenement'), 'burgh-tenement.building.json');
   assert.equal(buildingFileName('  !!'), 'building.building.json');
+});
+
+test('furniture: baked parts and floor-standing solids go in the file, only for the exported decor', () => {
+  const w = new BuildWorld();
+  buildInterior(w, planInterior({ seed: 11, theme: 'tenement', size: [12, 12], floors: 2, site: { x: 0, z: 0 }, ground: 0 }));
+  const asked = [], bake = (ids) => { asked.push(...ids); return { colors: ['#ffffff'], parts: [['s', 0, 0, 0, 0, 0, 0, 0, 0, 1, 0.1]] }; };
+  const f = toBuildingFile(w, { name: 'Tenement', fittings: bake });
+  assert.deepEqual(asked, f.world.decor.map((d) => d.id));
+  assert.equal(f.fittings.parts.length, 1);
+  assert.deepEqual(f.fittings.solids, decorSolids(f.world));
+  assert.ok(f.fittings.solids.length > 0 && f.fittings.solids.every((s) => s.length === 7 && s.every(Number.isFinite)));
+  assert.deepEqual(decorSolids({ decor: [{ type: 'rug', pos: { x: 0, y: 0, z: 0 } }, { type: 'painting', pos: { x: 0, y: 1, z: 0 } }, { type: 'shutter', pos: { x: 0, y: 0, z: 0 } }] }), [], 'rugs, wall items and shutters do not block');
+  assert.ok(!('fittings' in toBuildingFile(w, { name: 'Tenement' })), 'optional');
+  assert.ok(!('fittings' in toBuildingFile(two(), { name: 'Wall', fittings: bake })), 'nothing to bake');
+});
+
+test('the door side is found from the doorway: edge walls, block walls, and not from windows or open frames', () => {
+  const seed = new BuildWorld(); buildSeed(seed);
+  assert.equal(guessFront(extractStructure(seed)), '+z', 'the starter cottage opens south');
+  for (const [front, cut] of [['-z', [4, 0]], ['+z', [4, 9]], ['-x', [0, 4]], ['+x', [9, 4]]]) {
+    const cells = [], walls = []; // a 10 x 10 cell room, 3 m high, with a 1 m door in one side and a window in every side
+    for (let y = 0; y < 6; y++) for (let i = 0; i < 10; i++) for (const [x, z] of [[i, 0], [i, 9], [0, i], [9, i]]) {
+      const along = z === cut[1] && (cut[1] === 0 || cut[1] === 9) ? x : x === cut[0] && (cut[0] === 0 || cut[0] === 9) ? z : -1;
+      if (y < 4 && (along === 4 || along === 5)) continue;
+      if (y > 1 && y < 4 && i === 7) continue;
+      cells.push([x, y, z, 0]);
+      if (z === 0) walls.push([x, y, 0, 0, 0]); if (z === 9) walls.push([x, y, 10, 0, 0]); if (x === 0) walls.push([0, y, z, 1, 0]); if (x === 9) walls.push([10, y, z, 1, 0]);
+    }
+    assert.deepEqual(findDoorway({ cells }), { front, width: 2 }, `block walls ${front}`);
+    assert.deepEqual(findDoorway({ walls }), { front, width: 2 }, `edge walls ${front}`);
+  }
+  assert.equal(findDoorway({ cells: [0, 1, 2, 3, 4, 5].flatMap((y) => [[0, y, 0], [3, y, 0]]).concat([[1, 5, 0], [2, 5, 0]]) }), null, 'a free-standing arch has no inside');
+  assert.equal(guessFront({ cells: [] }), null);
 });

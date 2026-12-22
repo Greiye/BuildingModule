@@ -9,6 +9,7 @@ import { DayNight } from '../adapters/three/DayNight.js';
 import { PowerGrid } from '../core/Electric.js';
 import { ThreeElectric } from '../adapters/three/ThreeElectric.js';
 import { planInterior, buildInterior, THEMES } from '../core/InteriorGen.js';
+import { bakeFittings } from '../adapters/three/bakeFittings.js';
 import { connectedStructure, boundsOf, toBuildingFile, buildingFileName, measureSave, guessFront, extractStructure, DISTRICTS } from '../core/BuildingFile.js';
 import { VINE_LEVELS } from '../core/Vines.js';
 import soldier from '../assets/soldier.gltf.json';
@@ -187,7 +188,7 @@ function useDevice(id) {
   const r = grid.toggle(id); if (r == null) return toast('Nothing to switch on that', true);
   toast(`${world.decorDefs[world.decor.get(id).type].name}: ${r}`); renderStats(); lastKey = '';
 }
-const dragTool = () => S.tool === 'wall' || S.tool === 'room' || (S.tool === 'electric' && S.el.mode === 'wire');
+const dragTool = () => !EX.pick && (S.tool === 'wall' || S.tool === 'room' || (S.tool === 'electric' && S.el.mode === 'wire'));
 /** Removes the wire in front of the face the user points at, if any. */
 function removeWireAt(h) { const t = h && !h.decorId && target(h); if (t && world.wires.has(K(...t))) { world.removeWires([t]); return true; } return false; }
 function syncVines() { view.setVines(S.vines); }
@@ -232,7 +233,7 @@ document.querySelectorAll('#light .presets button').forEach(b => b.onclick = () 
 
 // ---------- export a building file (for Iron Sparrow's grid wards) ----------
 const EX = { open: false, pick: false, keys: null, name: 'My building', front: 'auto', districts: new Set(), weight: 1 };
-const FRONT_LABEL = { auto: 'Auto (entrance marker, else north)', '-z': 'North (−z)', '+z': 'South (+z)', '-x': 'West (−x)', '+x': 'East (+x)' };
+const FRONT_LABEL = { auto: 'Auto (find the door)', '-z': 'North (−z)', '+z': 'South (+z)', '-x': 'West (−x)', '+x': 'East (+x)' };
 const exKeys = () => (EX.keys && EX.keys.size ? EX.keys : null);
 function exFront() {
   if (EX.front !== 'auto') return EX.front;
@@ -253,13 +254,14 @@ function renderExport() {
   el.innerHTML = `<div class="lh"><b>Export building</b><button id="ex-x" aria-label="Close export">✕</button></div>
   <div class="presets two-b">${btn('ex-all', 'Whole world', !EX.keys && !EX.pick)}${btn('ex-pick', EX.pick ? 'Click a building…' : 'Pick a building', EX.pick || !!EX.keys)}</div>
   <div class="ex-sum" id="ex-sum"></div>
+  <div class="ex-act"><button id="ex-test">Test in Iron Sparrow</button>
+  <button id="ex-go">Download ${esc(buildingFileName(EX.name))}</button></div>
   <label>Name<input id="ex-name" value="${esc(EX.name)}" maxlength="60" autocomplete="off"></label>
   <label>Door side (faces the street)<select id="ex-front">${Object.entries(FRONT_LABEL).map(([v, l]) => `<option value="${v}"${EX.front === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
   <div><div>Districts <span class="dim">(none ticked: anywhere)</span></div><div class="chks ex-d">${DISTRICTS.map(d => `<label class="chk"><input type="checkbox" data-d="${d}"${EX.districts.has(d) ? ' checked' : ''}> ${d[0].toUpperCase() + d.slice(1)}</label>`).join('')}</div></div>
   <label>Pick weight <output>${EX.weight}</output><input type="range" id="ex-weight" min="0.25" max="4" step="0.25" value="${EX.weight}"></label>
   <label>Vines <span class="dim">(how overgrown the game grows it)</span><select id="ex-vines">${Object.entries(VINE_LEVELS).sort((a, b) => a[0] - b[0]).map(([v, l]) => `<option value="${v}"${S.vines.level === +v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-  <div class="presets two-b">${btn('ex-vshow', S.vines.on ? 'Hide vines' : 'Show vines', S.vines.on)}${btn('ex-vseed', 'Reroll vines')}</div>
-  <button id="ex-go">Download ${esc(buildingFileName(EX.name))}</button>`;
+  <div class="presets two-b">${btn('ex-vshow', S.vines.on ? 'Hide vines' : 'Show vines', S.vines.on)}${btn('ex-vseed', 'Reroll vines')}</div>`;
   $('ex-x').onclick = () => openExport(false);
   $('ex-all').onclick = () => { EX.keys = null; EX.pick = false; lastKey = ''; renderExport(); exHighlight(); };
   $('ex-pick').onclick = () => { EX.pick = true; lastKey = ''; renderExport(); status('Click a block, wall or piece of the building to export'); };
@@ -271,6 +273,7 @@ function renderExport() {
   $('ex-vshow').onclick = toggleVines;
   $('ex-vseed').onclick = () => { S.vines.seed = (S.vines.seed * 48271 + 11) % 2147483647; S.vines.on = true; syncVines(); renderUI(); renderExport(); };
   $('ex-go').onclick = downloadBuilding;
+  $('ex-test').onclick = testInGame;
   exSummary();
 }
 /** Counts and the size the game will read; cheap enough to refresh on every world change. */
@@ -279,25 +282,58 @@ function exSummary() {
   const keys = exKeys(), m = measureSave(world, keys, exFront());
   const counts = keys ? [...keys].reduce((a, k) => (typeof k === 'string' ? a.p++ : k < 0 ? a.w++ : a.c++, a), { c: 0, w: 0, p: 0 }) : { c: world.cells.size, w: world.walls.size, p: world.pieces.size };
   const size = m ? `${m.tw}×${m.td} tiles · ${m.floors} floor${m.floors > 1 ? 's' : ''} · ${m.w.toFixed(1)}×${m.d.toFixed(1)}×${m.h.toFixed(1)} m` : 'Nothing to export yet';
+  const auto = $('ex-front')?.options[0]; if (auto) auto.textContent = `Auto: ${FRONT_LABEL[exFront()]}`;
   el.innerHTML = `${keys ? 'Picked' : 'Everything'}: <b>${counts.c}</b> blocks · <b>${counts.w}</b> walls · <b>${counts.p}</b> pieces<br>${esc(size)}`;
-  $('ex-go').disabled = !m;
+  $('ex-go').disabled = $('ex-test').disabled = !m;
 }
 function exportPickAt(h) {
-  if (!h || h.ground || h.decorId != null) return toast('Click a block, wall or piece', true);
-  const keys = connectedStructure(world, keyOf(h.piece || h.edge || h.cell));
+  if (!h || h.ground) return toast('Click a block, wall or piece', true);
+  // furniture stands for the building it hangs on (a mug on a table: the table's floor)
+  let d = h.decorId != null ? world.decor.get(h.decorId) : null; while (d?.host?.decor != null) d = world.decor.get(d.host.decor);
+  const at = h.decorId != null ? d?.host?.cells?.[0] : keyOf(h.piece || h.edge || h.cell);
+  if (at == null) return toast('That stands on the ground. Click a block, wall or piece', true);
+  const keys = connectedStructure(world, at);
   if (!keys.size) return toast('Nothing there to export', true);
   EX.keys = keys; EX.pick = false; lastKey = '';
   renderExport(); exHighlight(); toast(`Picked ${keys.size} parts`);
 }
+/** The building file for the export panel's settings, or null (with a toast) when something is off. */
+function exportFile() {
+  try {
+    return toBuildingFile(world, { name: EX.name, districts: [...EX.districts], front: EX.front === 'auto' ? null : EX.front, weight: EX.weight, vines: S.vines.level, keys: exKeys(),
+      fittings: ids => bakeFittings({ THREE, view, ids, lit: id => grid.lit(id) }) });
+  } catch (err) { toast(err.message, true); return null; }
+}
 function downloadBuilding() {
-  let file;
-  try { file = toBuildingFile(world, { name: EX.name, districts: [...EX.districts], front: EX.front === 'auto' ? null : EX.front, weight: EX.weight, vines: S.vines.level, keys: exKeys() }); }
-  catch (err) { return toast(err.message, true); }
+  const file = exportFile(); if (!file) return;
   const name = buildingFileName(file.name), url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast('Exported ' + name);
 }
+/* Test in Iron Sparrow: opens the game in its own tab with ?building=1. The game says it is ready, gets
+   the building file by postMessage and starts you at its door. Pressing it again reloads the same tab with
+   the current build. ?game=http://localhost:5173/ points the sandbox at a local copy of the game. */
+const GAME_URL = (() => {
+  const own = 'https://greiye.github.io/DroneGame/';
+  try { const u = new URL(new URLSearchParams(location.search).get('game')); return ['localhost', '127.0.0.1'].includes(u.hostname) ? u.href : own; } catch { return own; }
+})();
+let gameTest = null; // { win, file, timer }
+function testInGame() {
+  const file = exportFile(); if (!file) return;
+  const url = new URL(GAME_URL); url.searchParams.set('building', '1');
+  const win = window.open(url.href, 'iron-sparrow-test');
+  if (!win) return toast('The browser blocked the game tab. Allow pop-ups here, or download the file and pick it in the game: Test a building', true);
+  clearTimeout(gameTest?.timer);
+  gameTest = { win, file, timer: setTimeout(() => { gameTest = null; toast('Iron Sparrow did not answer. Download the file and pick it in the game: Test a building', true); }, 60000) };
+  toast('Opening Iron Sparrow…');
+}
+addEventListener('message', e => {
+  if (!gameTest || e.source !== gameTest.win || e.origin !== new URL(GAME_URL).origin || e.data?.type !== 'iron-sparrow:ready') return;
+  gameTest.win.postMessage({ type: 'iron-sparrow:building', file: gameTest.file }, e.origin);
+  clearTimeout(gameTest.timer); gameTest = null;
+  toast('Sent to Iron Sparrow');
+});
 world.on('change', () => { if (EX.keys) for (const k of EX.keys) if (!world.has(k)) EX.keys.delete(k); if (EX.open) { exSummary(); exHighlight(); } });
 
 // ---------- persistence ----------
@@ -413,7 +449,7 @@ function preview(x, y) {
   const key = [S.tool, S.mat, S.stamp, S.decor, S.piece, S.snap, S.corner, S.yaw, S.r, S.h, S.paint, S.thin, S.terr.op, S.terr.size, mods.shift, mods.ctrl, drag && drag.end?.join(), h && (h.decorId ?? (h.key ?? '') + h.cell.join() + h.normal.join()), fine && h.point && [h.point.x.toFixed(2), h.point.y.toFixed(2), h.point.z.toFixed(2)].join()].join('|');
   if (key === lastKey) return lastPrev;
   lastKey = key;
-  if (EX.pick) { view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.cursorAt(null); view.brushAt(null); status(h && !h.ground && h.decorId == null ? 'Click to pick this building for export' : 'Point at a block, wall or piece of the building', !(h && !h.ground)); return lastPrev = { h }; }
+  if (EX.pick) { view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.cursorAt(null); view.brushAt(null); status(h && !h.ground ? 'Click to pick this building for export' : 'Point at a block, wall or piece of the building', !(h && !h.ground)); return lastPrev = { h }; }
   view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.cursorAt(null); view.brushAt(null); elec.ghostWires(null);
   const P = { h };
   const tl = S.tool, mat = world.mats[S.mat];
@@ -666,7 +702,7 @@ canvas.addEventListener('pointerdown', e => {
   ptrs.set(e.pointerId, p);
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; ptrs.forEach(q => q.moved = true); drag = null; return; }
   if (!p.touch && e.button === 0 && dragTool()) p.dragging = startDrag(e.clientX, e.clientY);
-  if (e.button === 0 && S.tool === 'terrain') { stroke = { id: 'stroke' + now(), t: 0 }; p.sculpt = true; sculptAt(e.clientX, e.clientY); }
+  if (e.button === 0 && S.tool === 'terrain' && !EX.pick) { stroke = { id: 'stroke' + now(), t: 0 }; p.sculpt = true; sculptAt(e.clientX, e.clientY); }
 });
 canvas.addEventListener('pointermove', e => {
   mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey;

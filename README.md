@@ -31,7 +31,7 @@ adapters/three/  ThreeBuildAdapter (everything visual), ThreePawn (GLB humanoid,
 assets/          soldier.gltf.json (glTF with embedded textures; source FBX + PNGs in assets/source)
 demo/seed.js     starter world
 index.html       sandbox
-tests/           node --test (41 tests)
+tests/           node --test (43 tests)
 ```
 
 ## Snap modes (pieces)
@@ -109,8 +109,10 @@ power.update(dt);                    // releases push buttons
 
 The sandbox's **Export building** button (under the stats) writes a `.building.json` file that Iron Sparrow's grid wards place at random in generated districts. Drop the file into Iron Sparrow's `src/world/buildings/` folder.
 
+**Test in Iron Sparrow** opens the game in a second tab and starts you outside the building's door, on a street with no machines or mission. Press it again after an edit to reload that tab with the new version. A downloaded file does the same from the game's title menu (**Test a building**, or drop the file on the page). `?game=http://localhost:5173/` on the sandbox URL points the button at a local copy of the game.
+
 - **Whole world** exports every block, wall and piece (terrain is left out). **Pick a building** exports only the structure you click: everything joined to it through the support graph, plus the decor that stands on it and the markers inside it. The picked footprint shows as a yellow outline.
-- **Door side** is the side that faces the street. Auto takes it from a generated interior's entrance marker, else north (−z).
+- **Door side** is the side that faces the street. Auto takes it from a generated interior's entrance marker, else from the widest doorway in the outer walls (`findDoorway`), else north (−z).
 - **Districts** limit where it may stand (none ticked: anywhere). **Pick weight** is its relative chance in the pool.
 - **Vines** sets how overgrown the game grows it (None, Light, Normal, Lush, Heavy: the file's `vines` field, 0 to 2). The sandbox shows the vines the game would grow (**Vines** button or **V**); **Reroll vines** shows another seed. The game picks its own seed per placement, so the exact strips differ there, but the edges and the amount are the same.
 - The panel shows the size the game will read: 4 m tiles, storeys (3 m) and metres. The game centres the footprint and puts its lowest point on the ground, so build anywhere.
@@ -120,7 +122,7 @@ import { connectedStructure, toBuildingFile, buildingFileName } from './core/Bui
 const file = toBuildingFile(world, { name: 'Gatehouse', districts: ['market'], front: '-z', keys: connectedStructure(world, someKey) });
 ```
 
-Format: `{ format: "iron-sparrow-building", version: 1, name, districts?, front, weight, vines?, world: <build-world v3 save without terrain>, power?: <circuit table> }`. Decor standing on the ground within 1 m of a picked building (for example its generator) comes along with it.
+Format: `{ format: "iron-sparrow-building", version: 1, name, districts?, front, weight, vines?, world: <build-world v3 save without terrain>, power?: <circuit table>, fittings?: <baked furniture> }`. `fittings` holds the decor as coloured primitives plus collision boxes (`adapters/three/bakeFittings.js`, `decorSolids`), so the game draws the furniture without this module's catalog; lamps export lit or unlit as they stand, and shutter doors export open. Decor standing on the ground within 1 m of a picked building (for example its generator) comes along with it.
 
 ## Vines
 

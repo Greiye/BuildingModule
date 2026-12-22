@@ -14,6 +14,7 @@
     "./electric": "./core/Electric.js",
     "./vines": "./core/Vines.js",
     "./power-runtime": "./core/PowerRuntime.js",
+    "./three/fittings": "./adapters/three/bakeFittings.js",
     "./three/electric": "./adapters/three/ThreeElectric.js"
   },
   "scripts": {
