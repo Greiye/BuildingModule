@@ -6,8 +6,9 @@
 //     solids: [[x, y, z, w, h, d, yaw], …],                                           // added by core decorSolids()
 //     live:   [[part index, decor id, what, on colour, off colour], …] }                // parts that follow the power
 //   A live part shows its on colour while its device is powered (what 0) or its switch / breaker / generator
-//   is closed (what 1), and its off colour otherwise; colour -1 hides it. The row in `parts` is how it stood at
-//   export, so a game that ignores `live` still draws the furniture.
+//   is closed (what 1), and its off colour otherwise; colour -1 hides it. Rows with what 2 are the panel of a
+//   shutter door, baked shut: a game rolls them up while the door has power, and blocks the way while it has not
+//   (the device's pos, yaw and size in `power` give the opening).
 //   shape dims: b box w,h,d · c cylinder rTop,rBottom,h (a cone has rTop 0) · s sphere r · t torus R,tube
 import { LED, LEVER } from './ThreeElectric.js';
 
@@ -32,7 +33,13 @@ export function bakeFittings({ THREE, view, ids, lit = () => true }) {
   };
   const walk = (o, id, elec) => {
     const tag = o.userData.part;
-    if (tag === 'panel') return; // a shutter exports open: nothing in the game would raise it
+    if (tag === 'panel') { // baked rolled down, however it stands now
+      const sy = o.scale.y, py = o.position.y;
+      o.scale.y = 1; o.position.y = 0; o.updateWorldMatrix(false, true);
+      o.traverse((m) => { if (m.isMesh && DIMS[m.geometry.type]) { const body = '#' + m.material.color.getHexString(); live.push([put(m, body, false), id, 2, -1, colour(body)]); } });
+      o.scale.y = sy; o.position.y = py; o.updateWorldMatrix(false, true);
+      return;
+    }
     if (o.isMesh && DIMS[o.geometry.type]) {
       const m = o.material, body = '#' + m.color.getHexString();
       if (tag === 'lever') { // both positions, one shown at a time

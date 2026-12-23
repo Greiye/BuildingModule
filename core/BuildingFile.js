@@ -144,7 +144,7 @@ export function measureSave(world, keys = null, front = '-z') {
 }
 
 /** Collision boxes [x, y, z (centre), w, h, d, yaw] for the furniture you should bump into: standing on the
-    floor and at least 0.4 m tall. Shutter doors export open, so they get none. */
+    floor and at least 0.4 m tall. Shutter doors move with the power, so the game gives them their own (see `live` in bakeFittings.js). */
 export function decorSolids(save, defs = DECOR) {
   const out = [];
   for (const d of save.decor || []) {

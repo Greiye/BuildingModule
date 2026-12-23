@@ -4597,7 +4597,22 @@
     };
     const walk = (o, id, elec) => {
       const tag = o.userData.part;
-      if (tag === "panel") return;
+      if (tag === "panel") {
+        const sy = o.scale.y, py = o.position.y;
+        o.scale.y = 1;
+        o.position.y = 0;
+        o.updateWorldMatrix(false, true);
+        o.traverse((m) => {
+          if (m.isMesh && DIMS[m.geometry.type]) {
+            const body = "#" + m.material.color.getHexString();
+            live.push([put(m, body, false), id, 2, -1, colour(body)]);
+          }
+        });
+        o.scale.y = sy;
+        o.position.y = py;
+        o.updateWorldMatrix(false, true);
+        return;
+      }
       if (o.isMesh && DIMS[o.geometry.type]) {
         const m = o.material, body = "#" + m.color.getHexString();
         if (tag === "lever") {
