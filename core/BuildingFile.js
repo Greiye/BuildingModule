@@ -8,11 +8,13 @@
        "front": "-z",                            // the side with the door, faces the street ("-z" "+z" "-x" "+x")
        "weight": 1,                              // relative pick chance in its pool
        "vines": 1,                               // how overgrown (0 none, 1 normal, 2 heavy; omit: 1), see core/Vines.js
-       "world": { ...BuildWorld.serialize({ terrain: false }) }   // format "build-world", version 3
+       "world": { ...BuildWorld.serialize({ terrain: false }) },  // format "build-world", version 3
+       "power": { ... },                         // optional circuit table, see core/PowerRuntime.js
+       "fittings": { colors, parts, solids }     // optional baked furniture, see adapters/three/bakeFittings.js
      }
    The game centres the footprint, puts the lowest point at ground level and turns the front to face
    the street, so the structure can sit anywhere in the sandbox. */
-import { CELL } from './catalog.js';
+import { CELL, DECOR } from './catalog.js';
 import { K, EK, PK, keyOf } from './BuildWorld.js';
 
 export const BUILDING_FORMAT = 'iron-sparrow-building';
@@ -80,10 +82,55 @@ export function extractStructure(world, keys = null) {
   return full;
 }
 
-/** Door side from an entrance marker in the save, else null. */
+/** Door side of a save: from its entrance marker, else from the widest ground-floor doorway in its outer
+    walls (see findDoorway), else null. */
 export function guessFront(save) {
   const e = (save.markers || []).find((m) => m.kind === 'entrance' && SIDE_FRONT[m.side]);
-  return e ? SIDE_FRONT[e.side] : null;
+  return e ? SIDE_FRONT[e.side] : findDoorway(save)?.front ?? null;
+}
+
+/** The best way in on the ground floor: a gap 0.5 to 3 m wide and at least 2 m high, with wall on both sides
+    and above it, open ground outside and a wall somewhere behind it. Works on edge walls and on block walls.
+    Returns { front, width (cells) } or null. */
+export function findDoorway(save) {
+  const cells = new Set(), edges = [new Set(), new Set()], key = (u, y, v) => `${u},${y},${v}`;
+  let y0 = Infinity;
+  for (const [x, y, z] of save.cells || []) { cells.add(key(x, y, z)); y0 = Math.min(y0, y); }
+  for (const [x, y, z, a] of save.walls || []) { edges[a].add(key(x, y, z)); y0 = Math.min(y0, y); }
+  let best = null;
+  // Walls across z (axis 0) face north or south; walls across x (axis 1) face west or east. u runs along the wall.
+  for (const a of [0, 1]) {
+    const cell = (u, y, v) => cells.has(a ? key(v, y, u) : key(u, y, v)), edge = (u, y, v) => edges[a].has(a ? key(v, y, u) : key(u, y, v));
+    for (const [kind, wall] of [['edge', edge], ['cell', cell]]) {
+      const spans = new Map(); // wall line v → [min u, max u]
+      let v0 = Infinity, v1 = -Infinity;
+      for (const [set, isCell] of [[edges[a], false], [cells, true]]) for (const k of set) {
+        const [x, , z] = k.split(',').map(Number), u = a ? z : x, v = a ? x : z;
+        v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+        if (isCell !== (kind === 'cell')) continue;
+        const s = spans.get(v); if (s) { s[0] = Math.min(s[0], u); s[1] = Math.max(s[1], u); } else spans.set(v, [u, u]);
+      }
+      for (const [v, [u0, u1]] of spans) for (let y = y0; y <= y0 + 2; y++) {
+        const open = (u) => [0, 1, 2, 3].every((i) => !wall(u, y + i, v) && !cell(u, y + i, v));
+        // Anything at chest height on the way straight out of (or into) the gap, from the wall line on.
+        const blocked = (u, dir) => {
+          for (let q = v + (dir > 0 ? 1 : -1); q >= v0 - 1 && q <= v1 + 1; q += dir) if (edge(u, y + 2, q) || cell(u, y + 2, q)) return true;
+          return kind === 'edge' && cell(u, y + 2, dir > 0 ? v : v - 1);
+        };
+        for (let u = u0 + 1; u < u1; u++) {
+          if (!open(u) || !wall(u - 1, y + 1, v)) continue;
+          let n = 1; while (u + n <= u1 && open(u + n)) n++;
+          const lintel = [4, 5, 6, 7].some((i) => wall(u, y + i, v));
+          if (n <= 6 && lintel && wall(u + n, y + 1, v)) {
+            const mid = u + (n >> 1), out = [-1, 1].filter((dir) => !blocked(mid, dir));
+            if (out.length === 1 && (!best || n > best.width)) best = { front: a ? (out[0] < 0 ? '-x' : '+x') : out[0] < 0 ? '-z' : '+z', width: n };
+          }
+          u += n;
+        }
+      }
+    }
+  }
+  return best;
 }
 
 /** Size of a save as the game will read it: metres, 4 m tiles (front side first), storeys. */
@@ -96,8 +143,21 @@ export function measureSave(world, keys = null, front = '-z') {
   return { w: across, d: deep, h, tw: tiles(across), td: tiles(deep), floors: Math.max(1, Math.round((h - 1) / STOREY)) };
 }
 
+/** Collision boxes [x, y, z (centre), w, h, d, yaw] for the furniture you should bump into: standing on the
+    floor and at least 0.4 m tall. Shutter doors move with the power, so the game gives them their own (see `live` in bakeFittings.js). */
+export function decorSolids(save, defs = DECOR) {
+  const out = [];
+  for (const d of save.decor || []) {
+    const def = defs[d.type];
+    if (!def || def.rule !== 'floor' || def.flat || !(def.h >= 0.4) || def.elec?.door) continue;
+    const [w, dd] = def.fp || [1, 1], r3 = (v) => Math.round(v * 1000) / 1000;
+    out.push([d.pos.x, d.pos.y + def.h / 2, d.pos.z, w * CELL - 0.04, def.h, dd * CELL - 0.04, d.yaw || 0].map(r3));
+  }
+  return out;
+}
+
 /** Build the building file. Throws when there is nothing to export or an option is out of range. */
-export function toBuildingFile(world, { name, districts = null, front = null, weight = 1, vines = null, keys = null } = {}) {
+export function toBuildingFile(world, { name, districts = null, front = null, weight = 1, vines = null, keys = null, fittings = null } = {}) {
   const save = extractStructure(world, keys);
   if (!save.cells.length && !save.walls.length && !save.pieces.length) throw new Error('Nothing to export: the selection has no blocks, walls or pieces');
   const nm = String(name ?? '').trim();
@@ -112,7 +172,9 @@ export function toBuildingFile(world, { name, districts = null, front = null, we
   if (vn != null && !(vn >= 0 && vn <= 2)) throw new Error('Vines must be from 0 to 2');
   // electrical circuit table for game runtimes (core/PowerRuntime.js); optional, older readers ignore it
   const power = world.power ? world.power.circuits(save.decor.map((d) => d.id)) : null;
-  return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...(ds ? { districts: ds } : {}), front: f, weight: wt, ...(vn != null ? { vines: vn } : {}), world: save, ...(power?.devices.length ? { power } : {}) };
+  // furniture baked to primitives by the renderer adapter: fittings(decorIds) → { colors, parts } | null
+  const fit = fittings && save.decor.length ? fittings(save.decor.map((d) => d.id)) : null;
+  return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...(ds ? { districts: ds } : {}), front: f, weight: wt, ...(vn != null ? { vines: vn } : {}), world: save, ...(power?.devices.length ? { power } : {}), ...(fit ? { fittings: { ...fit, solids: decorSolids(save) } } : {}) };
 }
 
 /** File name for a building: "Burgh tenement" → "burgh-tenement.building.json". */

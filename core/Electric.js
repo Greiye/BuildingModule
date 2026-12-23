@@ -14,7 +14,7 @@
 // (level < 1, lights dim, doors need level ≥ 0.5). A breaker trips when the loads on its side with no
 // source of their own draw more than its rating. Solving runs only on change (O(parts)); batteries,
 // solar and buttons re-solve on a slow tick.
-import { K, unK, EK } from './BuildWorld.js';
+import { CELL, K, unK, EK } from './BuildWorld.js';
 
 const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const DOOR_MIN = 0.5;
@@ -233,9 +233,10 @@ export class PowerGrid {
     for (const [o, st] of base.state) if (st.level > 0.05) lit.add(o);
     for (const [o, st] of base.state) {
       if (keep && !keep.has(o)) continue;
-      const d = w.decor.get(o), e = w.decorDefs[d.type].elec;
+      const d = w.decor.get(o), def = w.decorDefs[d.type], e = def.elec;
       const on = e.type === 'breaker' ? !d.trip : e.type === 'button' ? false : d.on !== false;
-      devices.push({ id: o, type: d.type, kind: e.type, net: st.net, watts: e.watts ?? 0, rating: e.rating, capacity: e.capacity, rate: e.rate, hold: e.hold, light: !!e.light, door: !!e.door, tag: e.tag, on, pos: { ...d.pos }, yaw: d.yaw });
+      devices.push({ id: o, type: d.type, kind: e.type, net: st.net, watts: e.watts ?? 0, rating: e.rating, capacity: e.capacity, rate: e.rate, hold: e.hold, light: !!e.light, door: !!e.door, tag: e.tag, on, pos: { ...d.pos }, yaw: d.yaw,
+        mount: def.rule, size: def.fp ? [def.fp[0] * CELL, def.h, def.fp[1] * CELL] : [0.3, def.h, 0.2] });   // size: metres, for hit tests
       if (e.type === 'switch' || e.type === 'button' || e.type === 'breaker') {
         const r = this.solve({ dry: true, open: new Set([o]), close: new Set([...ctl].filter(c => c !== o)) }), cuts = [];
         for (const [o2, st2] of r.state) if (lit.has(o2) && st2.level <= 0.05 && w.decorDefs[w.decor.get(o2).type].elec.type === 'load' && (!keep || keep.has(o2))) cuts.push(o2);

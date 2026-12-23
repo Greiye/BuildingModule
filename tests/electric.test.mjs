@@ -201,3 +201,28 @@ test('building file carries the wiring and a circuit table the game runtime can 
   for (const d of file.power.devices) if (d.kind === 'source' || d.kind === 'solar' || d.kind === 'battery') rt.destroy(d.id);
   assert.ok(!rt.powered(lamp.id), 'no sources left');
 });
+
+test('PowerRuntime: use, breaker trips, generator off and on, snapshots, and events only on change', () => {
+  const dev = (id, kind, x = {}) => ({ id, type: kind, kind, net: 0, watts: 0, on: true, pos: { x: 0, y: 0, z: 0 }, yaw: 0, ...x });
+  const table = { devices: [dev(1, 'source', { watts: 1000 }), dev(2, 'breaker', { rating: 500 }), dev(3, 'switch', { on: false }), dev(4, 'load', { watts: 300 }), dev(5, 'load', { watts: 300 }), dev(6, 'button', { on: false, hold: 2 }), dev(7, 'load', { watts: 100 })],
+    controls: [{ id: 2, kind: 'breaker', cuts: [4, 5] }, { id: 3, kind: 'switch', cuts: [5] }, { id: 6, kind: 'button', cuts: [7] }], nets: [{ id: 0, supply: 1000, demand: 700 }] };
+  const p = new PowerRuntime(table), seen = []; p.on((e) => seen.push(e.id));
+  const lit = () => [4, 5, 7].filter((i) => p.powered(i));
+  assert.deepEqual(lit(), [4]);
+  p.use(3);
+  assert.deepEqual(lit(), [], '600 W behind a 500 W breaker trips it');
+  assert.equal(p.closed(2), false); assert.equal(p.closed(3), true);
+  p.use(3); p.use(2); assert.deepEqual(lit(), [4], 'reset with the switch off');
+  p.use(6); assert.deepEqual(lit(), [4, 7]); p.update(1); assert.deepEqual(lit(), [4, 7]); p.update(1.1); assert.deepEqual(lit(), [4]);
+  seen.length = 0; p.update(5); p.setControl(2, true); assert.deepEqual(seen, [], 'nothing changed, nobody told');
+  p.use(1); assert.deepEqual(lit(), []); assert.equal(p.closed(1), false);
+  const late = new PowerRuntime(table); late.restore(JSON.parse(JSON.stringify(p.snapshot()))); assert.equal(late.powered(4), false); assert.equal(late.closed(1), false);
+  p.use(1); assert.deepEqual(lit(), [4]);
+  p.destroy(1); assert.deepEqual(lit(), []); assert.equal(p.use(1), false, 'a wrecked generator does not restart');
+});
+
+test('PowerRuntime: a generator exported switched off supplies its network once started; losing one of two browns out', () => {
+  const dev = (id, kind, x) => ({ id, type: kind, kind, net: 0, watts: 0, on: true, ...x });
+  const p = new PowerRuntime({ devices: [dev(1, 'source', { watts: 100, on: false }), dev(2, 'load', { watts: 100 }), dev(3, 'source', { watts: 50, on: false })], controls: [], nets: [{ id: 0, supply: 0, demand: 100 }] });
+  assert.equal(p.level(2), 0); p.use(1); assert.equal(p.level(2), 1); p.use(3); p.destroy(1); assert.equal(p.level(2), 0.5);
+});
