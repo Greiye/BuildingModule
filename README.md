@@ -47,6 +47,10 @@ tests/           node --test (43 tests)
 
 `world.snapPointsNear(point, radius)` lists world snap points nearest-first. The adapter draws them (`view.ghostPieceAt(pv)`; set `pv.near` for the cyan dots).
 
+## Copy a part (sandbox)
+
+Middle-click a part, or press **T** / **Copy part** and then click it, to select the tool, part, material and rotation that made it. With Paint active it copies the colour, with Replace the material. **Delete** removes the part under the cursor (middle-click used to).
+
 ## Interior generator (Iron Sparrow levels)
 
 ```js

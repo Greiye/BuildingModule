@@ -1,11 +1,12 @@
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Building Module</title>
 <meta name="claude:search" content="A 3D building sandbox that merges The Sims, Enshrouded and Valheim in one world: drag thin walls and rooms on a grid, stamp and carve 0.5 m blocks, snap Valheim-style floors, beams and roofs, sculpt and paint the terrain, and furnish rooms with decorations, all held together by structural-integrity physics that collapses anything unsupported. A toggleable pawn mode sends a soldier worker to build each job piece by piece. Includes cutaway walls, undo, save/load and a day/night lighting panel.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--panel:rgba(20,26,24,.84);--line:rgba(160,200,180,.18);--ink:#ece5d3;--dim:#a9b2a6;--rune:#5fe0cc;--bad:#ff6b5e}
+:root{color-scheme:dark;--panel:rgba(20,26,24,.84);--line:rgba(160,200,180,.18);--ink:#ece5d3;--dim:#a9b2a6;--rune:#5fe0cc;--bad:#ff6b5e;--top-h:190px;--dock-h:220px}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
 body{background:#a9c2c9;color:var(--ink);font:14px/1.4 Inter,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
@@ -26,6 +27,11 @@ a{color:var(--rune)}
 #pawnline{font-size:13px;color:var(--rune);padding:5px 12px}#pawnline[hidden]{display:none}
 .dock{left:0;right:0;bottom:0;padding:8px max(16px,env(safe-area-inset-left,0px)) calc(env(safe-area-inset-bottom,0px) + 10px) max(16px,env(safe-area-inset-right,0px));display:grid;gap:6px;justify-items:center}
 .row{display:flex;gap:6px;overflow-x:auto;max-width:100%;scrollbar-width:none;padding:2px}.row::-webkit-scrollbar{display:none}.row:empty{display:none}
+.dock .row{flex-wrap:wrap;justify-content:center}
+@media(max-width:700px),(max-height:560px){.dock .row{flex-wrap:nowrap;justify-content:flex-start}
+.dock .more-r{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
+.dock .more-l{-webkit-mask-image:linear-gradient(90deg,transparent,#000 36px);mask-image:linear-gradient(90deg,transparent,#000 36px)}
+.dock .more-l.more-r{-webkit-mask-image:linear-gradient(90deg,transparent,#000 36px calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,transparent,#000 36px calc(100% - 36px),transparent)}}
 button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 11px;cursor:pointer;flex:none;display:flex;gap:6px;align-items:center;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 button:hover{border-color:rgba(95,224,204,.5)}button:focus-visible{outline:2px solid var(--rune);outline-offset:2px}
 button[aria-pressed=true]{border-color:var(--rune);box-shadow:inset 0 0 0 1px var(--rune);background:rgba(20,60,55,.9)}
@@ -36,16 +42,16 @@ kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line)
 .lbl{flex:none;align-self:center;font-size:13px;color:var(--dim);padding:0 2px;white-space:nowrap}
 #gseed{flex:none;width:92px;min-height:40px;font:16px Inter,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:0 8px}
 #toast{left:50%;top:38%;transform:translate(-50%,-50%);font:600 16px Inter,sans-serif;opacity:0;transition:opacity .25s;pointer-events:none}#toast.on{opacity:1}
-#light{right:max(16px,env(safe-area-inset-right,0px));top:calc(env(safe-area-inset-top,0px) + 190px);width:290px;max-height:calc(100vh - 420px);overflow:auto;display:grid;gap:8px;font-size:13px;color:var(--dim)}
+#light{right:max(16px,env(safe-area-inset-right,0px));top:calc(var(--top-h) + 8px);width:290px;max-height:calc(100vh - var(--top-h) - var(--dock-h) - 16px);max-height:calc(100dvh - var(--top-h) - var(--dock-h) - 16px);overflow:auto;display:grid;gap:8px;font-size:13px;color:var(--dim)}
 #light[hidden]{display:none}
-#light .lh{display:flex;justify-content:space-between;color:var(--ink)}#light .lh span{font-variant-numeric:tabular-nums;color:var(--rune);font-weight:600}
+#light .lh{display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--ink)}#light .lh button{min-height:32px}#light .lh span{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--rune);font-weight:600}
 #light label{display:grid;gap:2px}#light label output{float:right;color:var(--ink);font-variant-numeric:tabular-nums}
 #light input[type=range]{width:100%;accent-color:var(--rune);height:24px}
 #light select{font:inherit;font-size:16px;color:var(--ink);background:#1b2220;border:1px solid var(--line);border-radius:6px;min-height:36px;padding:0 6px}
 #light .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end}
 #light .presets{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}#light .presets button{min-height:34px;padding:0 4px;justify-content:center}
 #light .chk{display:flex;gap:6px;align-items:center;cursor:pointer;color:var(--ink)}#light .chks{display:grid;gap:4px}
-#export{right:max(16px,env(safe-area-inset-right,0px));top:calc(env(safe-area-inset-top,0px) + 190px);width:290px;max-height:calc(100vh - 420px);overflow:auto;display:grid;gap:8px;font-size:13px;color:var(--dim)}
+#export{right:max(16px,env(safe-area-inset-right,0px));top:calc(var(--top-h) + 8px);width:290px;max-height:calc(100vh - var(--top-h) - var(--dock-h) - 16px);max-height:calc(100dvh - var(--top-h) - var(--dock-h) - 16px);overflow:auto;display:grid;gap:8px;font-size:13px;color:var(--dim)}
 #export[hidden]{display:none}
 #export .lh{display:flex;justify-content:space-between;align-items:center;color:var(--ink)}#export .lh button{min-height:32px}
 #export label{display:grid;gap:2px}#export label output{float:right;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -55,14 +61,16 @@ kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line)
 #export .ex-sum{color:var(--ink);font-variant-numeric:tabular-nums}#export .ex-sum b{font-weight:600}
 #export .chks{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:2px}#export .chk{display:flex;gap:6px;align-items:center;cursor:pointer;color:var(--ink)}
 #export .dim{color:var(--dim)}#export{z-index:3}#export .ex-act{display:grid;gap:4px}#export #ex-go,#export #ex-test{justify-content:center;overflow-wrap:anywhere}#export #ex-test{border-color:var(--rune)}
-@media(max-width:700px){#export{left:16px;right:16px;width:auto;top:calc(env(safe-area-inset-top,0px) + 150px);max-height:calc(100vh - 380px)}}
-@media(max-width:700px){#light{left:16px;right:16px;width:auto;top:calc(env(safe-area-inset-top,0px) + 150px);max-height:calc(100vh - 380px)}}
-@media(max-width:700px){.keys{display:none}h1{font-size:16px;margin:0}#stats{font-size:12px}#status{font-size:13px}}
+@media(max-width:700px){#export,#light{left:16px;right:16px;width:auto}}
+@media(max-width:700px),(max-height:560px){.keys,#stats .bom,#stats .legend{display:none}h1{font-size:16px;margin:0}#stats{font-size:12px}#status{font-size:13px}}
+@media(max-height:560px){#export,#light{top:8px;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);z-index:4}}
+@media(max-width:700px),(max-height:560px){#export.picking>:not(.lh):not(.presets:nth-child(2)){display:none}}
+@media(pointer:coarse){button kbd{display:none}}
 #xhair{position:fixed;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;z-index:3;pointer-events:none}
 #xhair::before,#xhair::after{content:"";position:absolute;background:#eafffb;box-shadow:0 0 0 1px rgba(0,0,0,.55)}
 #xhair::before{left:8px;top:0;width:2px;height:18px}#xhair::after{top:8px;left:0;height:2px;width:18px}
 #xhair[hidden],#fptouch[hidden]{display:none}
-#fptouch{left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 190px);display:flex;justify-content:space-between;align-items:flex-end;padding:0 max(16px,env(safe-area-inset-left,0px))}
+#fptouch{left:0;right:0;bottom:calc(var(--dock-h) + 8px);display:flex;justify-content:space-between;align-items:flex-end;padding:0 max(16px,env(safe-area-inset-left,0px))}
 #pad{width:120px;height:120px;border-radius:50%;border:2px solid rgba(234,255,251,.35);background:rgba(20,26,24,.35);position:relative;pointer-events:none}
 #pad i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;background:rgba(95,224,204,.55)}
 #jumpBtn{min-width:76px;min-height:76px;border-radius:50%;justify-content:center}
@@ -73,7 +81,7 @@ kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line)
 <div class="hud top">
   <div class="card">
     <h1>Building module</h1>
-    <p class="keys"><b>Drag</b> walls, rooms, terrain · <b>Click</b> stamp, piece, carve, decorate · <b>Q/E</b> rotate · <b>Shift</b> free-place piece / paint surface / dig · <b>Ctrl-drag</b> erase wall · <b>Right-drag</b> orbit · <b>WASD</b> move · <b>Space/C</b> up/down · <b>K</b> cutaway · <b>I</b> integrity · <b>L</b> electric · <b>U</b> power view · <b>R</b> use switch / device · <b>P</b> pawn build · <b>F</b> first person (WASD, Space jump, Shift sprint, right-click remove) · <b>Ctrl+Z/Y</b> undo/redo</p>
+    <p class="keys"><b>Drag</b> walls, rooms, terrain · <b>Click</b> stamp, piece, carve, decorate · <b>Q/E</b> rotate · <b>Shift</b> free-place piece / paint surface / dig · <b>Ctrl-drag</b> erase wall · <b>Right-drag</b> orbit · <b>WASD</b> move · <b>Space/C</b> up/down · <b>K</b> cutaway · <b>I</b> integrity · <b>L</b> electric · <b>U</b> power view · <b>R</b> use switch / device · <b>P</b> pawn build · <b>F</b> first person (WASD, Space jump, Shift sprint, right-click remove) · <b>Middle-click</b> or <b>T</b> copy part · <b>Delete</b> remove part · <b>Ctrl+Z/Y</b> undo/redo</p>
   </div>
   <div class="card" id="stats"></div>
 </div>
@@ -82,7 +90,7 @@ kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line)
 <div class="hud" id="fptouch" hidden><div id="pad"><i></i></div><button id="jumpBtn" aria-label="Jump">Jump</button></div>
 <div class="hud card" id="export" hidden></div>
 <div class="hud card" id="light" hidden>
-  <div class="lh"><b>Lighting test</b><span id="lt-clock"></span></div>
+  <div class="lh"><b>Lighting test</b><span id="lt-clock"></span><button id="lt-x" aria-label="Close lighting">✕</button></div>
   <label>Time of day<input type="range" id="lt-time" min="0" max="24" step="0.05"></label>
   <div class="presets"><button data-t="6.7">Dawn</button><button data-t="12">Noon</button><button data-t="17.4">Dusk</button><button data-t="23">Night</button></div>
   <div class="two"><label class="chk"><input type="checkbox" id="lt-cycle"> Day cycle</label>
@@ -101,6 +109,7 @@ kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line)
   <div class="card" id="pawnline" hidden></div>
   <div class="card" id="status">Loading three.js…</div>
   <div class="row" id="tools"></div>
+  <div class="row" id="acts"></div>
   <div class="row" id="ctx"></div>
   <div class="row" id="mats"></div>
 </nav>
