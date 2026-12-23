@@ -4661,7 +4661,8 @@
       $("exportBtn").onclick = () => openExport(!EX.open);
     }, renderUI = function() {
       const cutL = { up: "Walls up", cut: "Cutaway", down: "Walls down" }[S.cut];
-      $("tools").innerHTML = TOOLS.map(([id, n], i) => btn("t-" + id, n, S.tool === id, `<kbd>${KEYS[i]}</kbd>`)).join("") + `<span class="sep"></span>` + btn("fpBtn", "First person", S.fp, "<kbd>F</kbd>") + btn("pawnBtn", "Pawn build", S.pawn, "<kbd>P</kbd>") + (S.pawn || pawn.busy ? btn("pawnSpd", `Speed ${S.pawnSpeed}\xD7`, false) + `<button id="pawnStop" ${pawn.busy ? "" : "disabled"}>Clear jobs</button>` : "") + `<span class="sep"></span><button id="rot" aria-label="Rotate">\u27F3 <kbd>Q/E</kbd></button><button id="undo" ${world.undoStack.length ? "" : "disabled"}>Undo</button><button id="redo" ${world.redoStack.length ? "" : "disabled"}>Redo</button>` + btn("cut", cutL, S.cut !== "up", "") + btn("integ", "Integrity", view.integrity) + btn("powBtn", "Power", elec.overlay, "<kbd>U</kbd>") + btn("lightBtn", "Light", S.light) + btn("vineBtn", "Vines", S.vines.on, "<kbd>V</kbd>");
+      $("tools").innerHTML = TOOLS.map(([id, n], i) => btn("t-" + id, n, S.tool === id, `<kbd>${KEYS[i]}</kbd>`)).join("");
+      $("acts").innerHTML = `<button id="undo" ${world.undoStack.length ? "" : "disabled"}>Undo</button><button id="redo" ${world.redoStack.length ? "" : "disabled"}>Redo</button><button id="rot" aria-label="Rotate">\u27F3 <kbd>Q/E</kbd></button>` + btn("copyBtn", "Copy part", sampling, "<kbd>T</kbd>") + `<span class="sep"></span>` + btn("fpBtn", "First person", S.fp, "<kbd>F</kbd>") + btn("pawnBtn", "Pawn build", S.pawn, "<kbd>P</kbd>") + (S.pawn || pawn.busy ? btn("pawnSpd", `Speed ${S.pawnSpeed}\xD7`, false) + `<button id="pawnStop" ${pawn.busy ? "" : "disabled"}>Clear jobs</button>` : "") + `<span class="sep"></span>` + btn("cut", cutL, S.cut !== "up", "") + btn("integ", "Integrity", view.integrity) + btn("powBtn", "Power", elec.overlay, "<kbd>U</kbd>") + btn("lightBtn", "Light", S.light) + btn("vineBtn", "Vines", S.vines.on, "<kbd>V</kbd>");
       let ctx = "";
       if (S.tool === "wall" || S.tool === "room") ctx = [2, 4, 6, 8].map((h) => btn("h-" + h, `${h * CELL} m tall`, S.h === h)).join("") + '<span class="sep"></span>' + btn("th-1", `Edge walls ${world.thin} m`, S.thin) + btn("th-0", `Block walls ${CELL} m`, !S.thin);
       else if (["block", "carve", "replace", "paint"].includes(S.tool)) ctx = STAMPS2.map((id) => btn("s-" + id, world.stamps[id].name, S.stamp === id)).join("");
@@ -4674,6 +4675,7 @@
       $("ctx").innerHTML = ctx;
       $("mats").innerHTML = ["wall", "room", "block", "replace", "piece"].includes(S.tool) ? MATS.map((id) => btn("m-" + id, world.mats[id].name, S.mat === id, `<span class="sw" style="background:${world.mats[id].color}"></span>`)).join("") : "";
       TOOLS.forEach(([id]) => $("t-" + id).onclick = () => setTool(id));
+      $("copyBtn").onclick = () => setSampling(!sampling);
       $("rot").onclick = () => rotate(1);
       $("undo").onclick = undo;
       $("redo").onclick = redo;
@@ -4858,6 +4860,15 @@
       };
       renderStats();
       lastKey = "";
+      layout();
+    }, layout = function() {
+      const st = document.documentElement.style;
+      st.setProperty("--top-h", Math.ceil(document.querySelector(".top").getBoundingClientRect().bottom) + "px");
+      st.setProperty("--dock-h", Math.ceil(document.querySelector(".dock").getBoundingClientRect().height) + "px");
+      document.querySelectorAll(".dock .row").forEach(fadeRow);
+    }, fadeRow = function(el) {
+      el.classList.toggle("more-l", el.scrollLeft > 2);
+      el.classList.toggle("more-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
     }, toggleFP = function() {
       S.fp = !S.fp;
       if (S.fp) {
@@ -4903,6 +4914,7 @@
       toast(S.pawn ? "Pawn build on: the worker builds what you place" : "Pawn build off: placing is instant");
       renderUI();
     }, setTool = function(t) {
+      sampling = false;
       S.tool = t;
       drag = null;
       elec.ghostWires(null);
@@ -4940,6 +4952,68 @@
         return true;
       }
       return false;
+    }, removeAt = function(h) {
+      if (S.tool === "electric" && removeWireAt(h)) return;
+      if (h?.decorId != null) world.removeDecor(h.decorId);
+      else if (h && !h.ground) world.carve([h.piece || h.edge || h.cell]);
+    }, setSampling = function(on) {
+      if (on && EX.pick) {
+        EX.pick = false;
+        renderExport();
+      }
+      sampling = on;
+      drag = null;
+      touchDrag = false;
+      view.ghostCells(null);
+      elec.ghostWires(null);
+      renderUI();
+      status(on ? "Click a part to copy it" : HINT[S.tool]);
+    }, sampleAt = function(h) {
+      if (S.tool === "electric" && h && h.decorId == null && world.wires.has(K(...target(h)))) {
+        sampling = false;
+        setElMode("wire");
+        return toast("Copied wire");
+      }
+      if (!h || h.ground && h.decorId == null) return toast("Point at a part to copy it", true);
+      if (h.decorId != null) {
+        const d = world.decor.get(h.decorId), def = world.decorDefs[d.type];
+        if (def.rule !== "wall") S.r = d.r;
+        if (def.elec) {
+          S.el.mode = "device";
+          S.el.dev = d.type;
+          setTool("electric");
+          status(EL_HINT.device);
+        } else {
+          S.decor = d.type;
+          setTool("decor");
+        }
+        return toast(`Copied ${def.name}`);
+      }
+      const c = world.node(keyOf(h.piece || h.edge || h.cell)), mat = world.mats[c.m].name;
+      if (S.tool === "paint" && !h.piece) {
+        S.paint = (h.edge ? wallSide(h) ? c.p1 : c.p0 : c.p) || null;
+        setTool("paint");
+        return toast(S.paint ? "Copied paint colour" : "Copied bare material: clears paint");
+      }
+      S.mat = c.m;
+      if (S.tool === "replace") {
+        setTool("replace");
+        return toast(`Copied ${mat}`);
+      }
+      if (h.piece) {
+        S.piece = c.defId;
+        S.yaw = c.yaw;
+        S.corner = 0;
+        setTool("piece");
+        return toast(`Copied ${world.pieceDefs[c.defId].name} \xB7 ${mat}`);
+      }
+      if (h.edge) {
+        S.thin = true;
+        setTool(S.tool === "room" ? "room" : "wall");
+        return toast(`Copied ${mat} wall`);
+      }
+      setTool("block");
+      toast(`Copied ${mat} block`);
     }, syncVines = function() {
       view.setVines(S.vines);
     }, toggleVines = function() {
@@ -5000,6 +5074,7 @@
     }, renderExport = function() {
       const el = $("export");
       el.hidden = !EX.open;
+      el.classList.toggle("picking", EX.pick);
       if (!EX.open) return;
       el.innerHTML = `<div class="lh"><b>Export building</b><button id="ex-x" aria-label="Close export">\u2715</button></div>
   <div class="presets two-b">${btn("ex-all", "Whole world", !EX.keys && !EX.pick)}${btn("ex-pick", EX.pick ? "Click a building\u2026" : "Pick a building", EX.pick || !!EX.keys)}</div>
@@ -5268,7 +5343,7 @@
     }, preview = function(x, y) {
       const h = pick(x, y);
       const fine = h && (h.decorId != null || S.tool === "piece" || S.tool === "terrain");
-      const key = [S.tool, S.mat, S.stamp, S.decor, S.piece, S.snap, S.corner, S.yaw, S.r, S.h, S.paint, S.thin, S.terr.op, S.terr.size, mods.shift, mods.ctrl, drag && drag.end?.join(), h && (h.decorId ?? (h.key ?? "") + h.cell.join() + h.normal.join()), fine && h.point && [h.point.x.toFixed(2), h.point.y.toFixed(2), h.point.z.toFixed(2)].join()].join("|");
+      const key = [sampling, S.tool, S.mat, S.stamp, S.decor, S.piece, S.snap, S.corner, S.yaw, S.r, S.h, S.paint, S.thin, S.terr.op, S.terr.size, mods.shift, mods.ctrl, drag && drag.end?.join(), h && (h.decorId ?? (h.key ?? "") + h.cell.join() + h.normal.join()), fine && h.point && [h.point.x.toFixed(2), h.point.y.toFixed(2), h.point.z.toFixed(2)].join()].join("|");
       if (key === lastKey) return lastPrev;
       lastKey = key;
       if (EX.pick) {
@@ -5286,6 +5361,12 @@
       view.cursorAt(null);
       view.brushAt(null);
       elec.ghostWires(null);
+      if (sampling) {
+        const part = h && !h.ground && h.decorId == null && !h.piece;
+        if (part) view.ghostCells([h.edge || h.cell], "#7cf0d0");
+        status(h?.decorId != null ? `Copy ${world.decorDefs[world.decor.get(h.decorId).type].name}` : h?.piece ? `Copy ${world.pieceDefs[world.node(h.piece).defId].name}` : part ? `Copy ${world.mats[world.node(keyOf(h.edge || h.cell)).m].name} ${h.edge ? "wall" : "block"}` : "Click a part to copy it");
+        return lastPrev = { h };
+      }
       const P = { h };
       const tl = S.tool, mat = world.mats[S.mat];
       if (tl === "terrain") {
@@ -5507,6 +5588,10 @@
         exportPickAt(pick(x, y));
         return;
       }
+      if (sampling) {
+        sampleAt(pick(x, y));
+        return;
+      }
       lastKey = "";
       const P = preview(x, y), h = P.h, tl = S.tool;
       if (tl === "interior") {
@@ -5623,21 +5708,19 @@
       fpPtr.set(e.pointerId, p);
       if (p.pad || touch && fpPtr.size > 1) return;
       if (e.button === 2 && (locked() || touch)) {
-        const h = pick(cx, cy);
-        if (S.tool === "electric" && removeWireAt(h)) {
-          swing();
-          renderUI();
-          return;
-        }
-        if (h?.decorId != null) world.removeDecor(h.decorId);
-        else if (h && !h.ground) world.carve([h.piece || h.edge || h.cell]);
+        removeAt(pick(cx, cy));
         swing();
         renderUI();
         return;
       }
+      if (e.button === 1) {
+        e.preventDefault();
+        if (!EX.pick) sampleAt(pick(cx, cy));
+        return;
+      }
       if (e.button !== 0) return;
       if (dragTool()) p.dragging = startDrag(cx, cy);
-      if (S.tool === "terrain") {
+      if (S.tool === "terrain" && !sampling) {
         stroke = { id: "stroke" + now(), t: 0 };
         p.sculpt = true;
         sculptAt(cx, cy);
@@ -5776,7 +5859,7 @@
       updateCam();
       status(HINT[S.tool]);
       requestAnimationFrame(frame);
-      window.__grid = { grid: grid2, elec, togglePower, setElMode, useDevice, rig, renderLight, world, generateAt, genSite, view, pawn, pawnView, S, cam, togglePawn, buildCells, toggleFP, player, fp, keys, preview, commit, startDrag, moveDrag, endDrag, setTool, camera };
+      window.__grid = { grid: grid2, elec, togglePower, setElMode, useDevice, rig, renderLight, world, generateAt, genSite, view, pawn, pawnView, S, cam, togglePawn, buildCells, toggleFP, player, fp, keys, preview, commit, startDrag, moveDrag, endDrag, setTool, camera, sampleAt, pick };
     };
     const THREE = window.THREE, $ = (id) => document.getElementById(id);
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -5848,7 +5931,7 @@
       r: 0,
       cut: "up",
       thin: true,
-      light: innerWidth > 900,
+      light: innerWidth > 900 && innerHeight > 600,
       el: { mode: "wire", dev: "walllamp" },
       terr: { op: "raise", layer: 1, size: 3, strength: 0.5 },
       pawn: false,
@@ -5895,6 +5978,12 @@
       s.classList.toggle("bad", !!bad);
     };
     const btn = (id, label, on, extra = "") => `<button id="${id}" aria-pressed="${!!on}">${extra}${esc(label)}</button>`;
+    document.querySelectorAll(".dock .row").forEach((el) => el.addEventListener("scroll", () => fadeRow(el), { passive: true }));
+    {
+      const ro = new ResizeObserver(layout);
+      ro.observe(document.querySelector(".top"));
+      ro.observe(document.querySelector(".dock"));
+    }
     const isTouch = matchMedia("(pointer: coarse)").matches;
     const locked = () => document.pointerLockElement === canvas;
     const centre = () => [innerWidth / 2, innerHeight / 2];
@@ -5923,7 +6012,7 @@
     };
     const EL_HINT = { wire: HINT.electric, wired: "Click a wall or block to run cable inside it \xB7 Shift = whole wall \xB7 Ctrl = strip", device: "Click a floor, wall or ceiling to place the device", use: "Click a switch, breaker, button, generator or light to use it" };
     const netText = (n) => n ? ` \xB7 network ${Math.round(n.supply)}/${Math.round(n.demand)} W ${n.status}` : "";
-    const dragTool = () => !EX.pick && (S.tool === "wall" || S.tool === "room" || S.tool === "electric" && S.el.mode === "wire");
+    const dragTool = () => !EX.pick && !sampling && (S.tool === "wall" || S.tool === "room" || S.tool === "electric" && S.el.mode === "wire");
     world.on("change", (e) => {
       renderStats();
       if (e.terrain?.size || e.terrainAll) placeTrees();
@@ -5942,6 +6031,11 @@
       lastKey = "";
     });
     const LT = ["sun", "ambient", "exposure", "lampPower", "fog"];
+    $("lt-x").onclick = () => {
+      S.light = false;
+      renderLight();
+      renderUI();
+    };
     $("lt-time").oninput = (e) => rig.set({ time: +e.target.value, cycle: false }) && ($("lt-cycle").checked = false);
     $("lt-cycle").onchange = (e) => rig.set({ cycle: e.target.checked });
     $("lt-speed").onchange = (e) => rig.set({ minutesPerDay: +e.target.value });
@@ -5989,7 +6083,10 @@
     });
     const KEY = "hybrid-build-save";
     let resetArm = 0;
-    addEventListener("resize", resize2);
+    addEventListener("resize", () => {
+      resize2();
+      layout();
+    });
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
     const edgeWalls = () => S.thin;
     const stampWH = () => {
@@ -5999,7 +6096,7 @@
     const wallSide = (h) => h.normal[0] + h.normal[2] > 0 ? 1 : 0;
     const target = (h) => h && [h.cell[0] + h.normal[0], h.cell[1] + h.normal[1], h.cell[2] + h.normal[2]];
     const faceR = (h) => h && h.normal[0] !== 0 ? 1 : 0;
-    let drag = null, lastKey = "", lastPrev = null, mods = { shift: false, ctrl: false };
+    let drag = null, sampling = false, lastKey = "", lastPrev = null, mods = { shift: false, ctrl: false };
     let stroke = null;
     let mouse = null, keys = /* @__PURE__ */ new Set(), ptrs = /* @__PURE__ */ new Map(), pinch = null, touchDrag = false;
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -6032,7 +6129,7 @@
         return;
       }
       if (!p.touch && e.button === 0 && dragTool()) p.dragging = startDrag(e.clientX, e.clientY);
-      if (e.button === 0 && S.tool === "terrain" && !EX.pick) {
+      if (e.button === 0 && S.tool === "terrain" && !EX.pick && !sampling) {
         stroke = { id: "stroke" + now(), t: 0 };
         p.sculpt = true;
         sculptAt(e.clientX, e.clientY);
@@ -6102,14 +6199,7 @@
       }
       if (p.moved || p.b === 2) return;
       if (p.b === 1) {
-        const h = pick(e.clientX, e.clientY);
-        if (S.tool === "electric" && removeWireAt(h)) {
-          renderUI();
-          return;
-        }
-        if (h?.decorId != null) world.removeDecor(h.decorId);
-        else if (h && !h.ground) world.carve([h.piece || h.edge || h.cell]);
-        renderUI();
+        if (!EX.pick) sampleAt(pick(e.clientX, e.clientY));
         return;
       }
       if (p.touch && dragTool()) {
@@ -6193,7 +6283,13 @@
         S.mat = MATS[(MATS.indexOf(S.mat) + 1) % MATS.length];
         renderUI();
       }
+      if (k === "t") setSampling(!sampling);
+      if (k === "delete" && !EX.pick && (S.fp || mouse)) {
+        removeAt(S.fp ? pick(...centre()) : pick(mouse.x, mouse.y));
+        renderUI();
+      }
       if (k === "escape") {
+        if (sampling) setSampling(false);
         drag = null;
         touchDrag = false;
         view.ghostCells(null);
