@@ -319,7 +319,10 @@ export class ThreeBuildAdapter {
         this._roofGroup.add(m);
       };
       if (!floorVisible(r.y + 0.01, this.floorLevel)) continue;
-      part(g.slopes, r.color || '#c9a75a');
+      if (this.cut.mode === 'down') continue;   // walls down: roof down too, interior visible
+      const base = new this.T.Color(r.color || '#b39a5e');
+      part(g.slopes, '#' + base.getHexString());
+      part(g.stripes, '#' + base.clone().multiplyScalar(0.78).getHexString());   // shingle bands
       part(g.ends, r.wallColor || '#e4dccb');
       part(g.ridge, r.ridgeColor || '#6f4a2c');
     }

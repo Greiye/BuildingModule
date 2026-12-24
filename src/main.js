@@ -1,6 +1,6 @@
 /* Sandbox entry. Bundled to dist/app.js (npm run build) so index.html also works when opened as a file. */
 import { BuildWorld, CELL, K, keyOf, unK, supportColor, LAYERS, DECOR as BASE_DECOR } from '../core/BuildWorld.js';
-import { roofOverCells, ROOF_PITCHES } from '../core/roof.js';
+import { roofOverCells, ROOF_PITCHES, ROOF_COLORS } from '../core/roof.js';
 import { comfortItems, ComfortBuff, COMFORT_VERBS } from '../core/comfort.js';
 import { validateBuilding } from '../core/validate.js';
 import { makeBlueprint, stampBlueprint, blueprintFootprint } from '../core/blueprint.js';
@@ -198,7 +198,7 @@ const SHORTCUTS = [['1 to 9, 0, −, =, L', 'tools'], ['/', 'search the catalog'
 const row = (a, name, on, key = '') => `<button data-m="${a}"${on == null ? '' : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
 const POPS = {
   view: () => row('integ', 'Integrity', view.integrity, 'I') + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : '') + row('power', 'Power', elec.overlay, 'U') + row('vines', 'Vines', S.vines.on, 'V') + row('light', 'Lighting panel', S.light),
-  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + row('showcase', 'Generate showcase building') + row('validate', 'Validate building') + '<hr>'
+  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofColor', `Roof colour: ${(ROOF_COLORS[S.roofColor || 0])[0]}`) + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + row('showcase', 'Generate showcase building') + row('validate', 'Validate building') + '<hr>'
     + row('bpCopy', 'Copy blueprint (click building)') + row('bpStamp', BP.data ? `Stamp blueprint: ${esc(BP.data.name)}` : 'Stamp blueprint (copy one first)') + row('bpRotate', `Blueprint rotation ${BP.rot * 90}°`) + row('bpDownload', 'Download blueprint JSON') + row('bpImport', 'Import blueprint JSON')
     + row('upgrade', 'Upgrade structure tier (Y)') + row('floorUp', `Floor: ${S.floor == null ? 'all' : S.floor + 1} (PgUp/PgDn)`) + row('snapCam', 'Snap camera to building (B)') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
   stats: () => {
@@ -219,6 +219,7 @@ const MENU = {
   load: () => { ui.pop = null; load(); }, reset: () => resetClick(), yard: () => yardClick(), stats: () => { ui.pop = 'stats'; }, keys: () => { ui.pop = 'keys'; },
   roofGable: () => addRoof('gable'), roofHip: () => addRoof('hip'),
   roofPitch: () => { const i = ROOF_PITCHES.indexOf(S.roofPitch || 45); S.roofPitch = ROOF_PITCHES[(i + 1) % ROOF_PITCHES.length]; toast(`Roof pitch ${S.roofPitch}°`); },
+  roofColor: () => { S.roofColor = ((S.roofColor || 0) + 1) % ROOF_COLORS.length; toast(`Roof colour ${ROOF_COLORS[S.roofColor][0]}`); renderUI(); },
   roofClear: () => { world.setRoofs([]); view.dirty = true; ui.pop = null; toast('Roofs removed (undoable)'); },
   comfort: () => { ui.pop = null; useNearestComfort(); },
   validate: () => { ui.pop = 'validate'; },
@@ -248,7 +249,7 @@ function addRoof(kind) {
   const b = boundsOf(world, new Set(solid));
   const thatchY = best.filter(k => k >= 0 && world.cells.get(k)?.m === 'thatch').map(k => unK(k)[1] * CELL);
   const roof = b && { kind, x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1,
-    y: thatchY.length ? Math.min(...thatchY) : b.y1, pitch: S.roofPitch || 45, overhang: 0.3, color: '#c9a75a' };
+    y: thatchY.length ? Math.min(...thatchY) : b.y1, pitch: S.roofPitch || 45, overhang: 0.3, color: ROOF_COLORS[S.roofColor || 0][1] };
   if (!roof) { toast('Build some walls first'); return; }
   // Remove the stepped thatch blocks the smooth prism replaces (undoable via carve).
   const stepped = best.filter(k => k >= 0 && world.cells.get(k)?.m === 'thatch').map(unK);
@@ -282,8 +283,12 @@ function blueprintPickAt(h) {
 }
 function blueprintStampAt(h) {
   if (!h?.point) return toast('Click ground to stamp', true);
-  const dx = Math.floor(h.point.x / CELL), dz = Math.floor(h.point.z / CELL);
+  // Click = footprint centre, so the whole building lands around the cursor.
+  const fp = blueprintFootprint(BP.data, 0, 0, BP.rot);
+  const dx = Math.floor(h.point.x / CELL) - Math.floor((fp.x0 + fp.x1) / 2);
+  const dz = Math.floor(h.point.z / CELL) - Math.floor((fp.z0 + fp.z1) / 2);
   const r = stampBlueprint(world, BP.data, { dx, dz, rot: BP.rot });
+  BP.stamp = false; status('Blueprint stamped');
   view.dirty = true; view.decorDirty = true; renderUI();
   toast(`Stamped ${r.cells + r.walls} blocks/walls · ${r.decor} decor · ${r.pieces} pieces${r.skipped ? ` · ${r.skipped} skipped (blocked)` : ''} · undoable`);
   roomToast();
@@ -1089,6 +1094,7 @@ canvas.addEventListener('wheel', e => {
 }, { passive: false });
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'Escape' && (BP.stamp || BP.pick)) { BP.stamp = BP.pick = false; status('Blueprint cancelled'); return; }
   if (e.key === 'Escape' && EX.pick) { EX.pick = false; lastKey = ''; renderExport(); return; }
   const k = e.key.toLowerCase(); mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; mods.alt = e.altKey; lastKey = '';
   if (mods.ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }

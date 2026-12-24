@@ -14,7 +14,7 @@ test('roof pitches snap to 30/45/60 and rise matches tan(pitch)', () => {
 
 test('hip roof is a closed low-poly solid, one mesh worth of tris', () => {
   const g = roofGeometry({ kind: 'hip', x0: 0, z0: 0, x1: 10, z1: 6, y: 3, pitch: 45 });
-  assert.ok(g.tris <= 12, `tris ${g.tris}`);
+  assert.ok(g.tris <= 40, `tris ${g.tris}`);
 });
 
 test('roofOverCells bounds footprint and wall top; roofs save/load', () => {
