@@ -1,5 +1,6 @@
 /* Sandbox entry. Bundled to dist/app.js (npm run build) so index.html also works when opened as a file. */
-import { BuildWorld, CELL, K, keyOf, supportColor, LAYERS } from '../core/BuildWorld.js';
+import { BuildWorld, CELL, K, keyOf, supportColor, LAYERS, DECOR as BASE_DECOR } from '../core/BuildWorld.js';
+import { withDungeonProps } from '../core/props.js';
 import { PawnBuilder } from '../core/PawnBuilder.js';
 import { PlayerController } from '../core/PlayerController.js';
 import { ThreeBuildAdapter } from '../adapters/three/ThreeBuildAdapter.js';
@@ -46,8 +47,11 @@ for (let i = 0; i < 80; i++) {
 }
 
 // ---------- module: one world, one adapter ----------
-const world = new BuildWorld();
-const view = new ThreeBuildAdapter({ THREE, scene, world });
+// Dungeon props (core/props.js): ?props=glb (default) | primitive (proxy boxes, any-device
+// fallback) | 0 (slice removed from the catalog). Removable-unit A/B switch.
+const PROPS = new URLSearchParams(location.search).get('props') || 'glb';
+const world = new BuildWorld({ decor: withDungeonProps(BASE_DECOR, PROPS !== '0') });
+const view = new ThreeBuildAdapter({ THREE, scene, world, propMode: PROPS === 'primitive' ? 'primitive' : 'glb' });
 const grid = new PowerGrid(world);
 const elec = new ThreeElectric({ THREE, scene, world, grid, view });
 const pawn = new PawnBuilder(world, { start: { x: 3.2, y: 0, z: 6.5 } });
@@ -97,7 +101,7 @@ const ITEMS = [
   { cat: 'edit', name: 'Paint', tool: 'paint', icon: 'paint' },
   { cat: 'edit', name: 'Damage', tool: 'strike', icon: 'strike', tip: 'Hit a part to test how it holds up' },
   { cat: 'edit', name: 'Repair', tool: 'repair', icon: 'repair' },
-  ...DECOR.map(id => { const d = world.decorDefs[id]; return { cat: 'furnish', tab: d.glow && id !== 'hearth' ? 'Lights' : d.rule === 'wall' ? 'Wall' : d.rule === 'surface' ? 'Tabletop' : 'Furniture', name: d.name, cost: d.price, tool: 'decor', on: () => S.decor === id, set: () => { S.decor = id; }, thumb: () => `decor:${id}` }; }),
+  ...DECOR.map(id => { const d = world.decorDefs[id]; return { cat: 'furnish', tab: d.group === 'dungeon' ? 'Dungeon' : d.glow && id !== 'hearth' ? 'Lights' : d.rule === 'wall' ? 'Wall' : d.rule === 'surface' ? 'Tabletop' : 'Furniture', tip: d.model ? `${d.tris} tris · ${d.pack}` : undefined, name: d.name, cost: d.price, tool: 'decor', on: () => S.decor === id, set: () => { S.decor = id; }, thumb: () => `decor:${id}` }; }),
   ...TERR.filter(([id]) => id !== 'paint').map(([id, name]) => ({ cat: 'terrain', tab: 'Shape', name, tool: 'terrain', icon: id, on: () => S.terr.op === id, set: () => { S.terr.op = id; } })),
   ...LAYERS.map((l, i) => ({ cat: 'terrain', tab: 'Ground', name: l.name, tool: 'terrain', color: l.color, on: () => S.terr.op === 'paint' && S.terr.layer === i, set: () => { S.terr.op = 'paint'; S.terr.layer = i; } })),
   ...[['wire', 'Wire'], ['wired', 'Wire in walls'], ['use', 'Use a device']].map(([id, name]) => ({ cat: 'power', tab: 'Wiring', name, tool: 'electric', icon: id, on: () => S.el.mode === id, set: () => { S.el.mode = id; } })),
@@ -107,7 +111,7 @@ const ITEMS = [
 const thumb = makeThumbs({ THREE, view, world });
 const ui = { cat: 'build', tab: 'Structure', q: '', fold: false, pop: null, last: {}, tiles: '' };
 const itemOn = it => it.tool === S.tool && (!it.on || it.on());
-const TABS = { build: ['Structure', 'Blocks', 'Parkour'], furnish: ['Furniture', 'Wall', 'Lights', 'Tabletop'], terrain: ['Shape', 'Ground'], power: ['Wiring', 'Supply', 'Controls', 'Devices'] };
+const TABS = { build: ['Structure', 'Blocks', 'Parkour'], furnish: ['Furniture', 'Dungeon', 'Wall', 'Lights', 'Tabletop'], terrain: ['Shape', 'Ground'], power: ['Wiring', 'Supply', 'Controls', 'Devices'] };
 /** Opens the catalog where the active tool lives, so shortcuts and the eyedropper show what they picked. */
 function showActive() {
   const it = ITEMS.find(itemOn); if (!it) return;

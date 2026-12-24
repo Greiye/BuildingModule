@@ -6,8 +6,12 @@ import { buildDevice } from './deviceMeshes.js';
 import { previewWorldVines } from '../../core/Vines.js';
 
 export class ThreeBuildAdapter {
-  constructor({ THREE, scene, world }) {
+  // propMode: 'glb' (real low-poly models) | 'primitive' (retextured-primitive proxies:
+  // one box per prop, the any-device fallback). Either way a prop is one decor def; the
+  // mode only changes what makeDecor builds, so it can be A/B benchmarked and removed.
+  constructor({ THREE, scene, world, propMode = 'glb', propBase = '' }) {
     this.T = THREE; this.scene = scene; this.world = world;
+    this.propMode = propMode; this.propBase = propBase; this._models = new Map();
     this.root = new THREE.Group(); scene.add(this.root);
     this.box = new THREE.BoxGeometry(CELL, CELL, CELL);
     this.geo = { full: this.box, post: new THREE.BoxGeometry(world.thin, CELL, world.thin), arm: new THREE.BoxGeometry(CELL / 2, CELL, world.thin), half: new THREE.BoxGeometry(CELL, CELL, world.thin / 2), vpost: new THREE.BoxGeometry(world.thin * 0.98, CELL * 0.999, world.thin * 0.98) };
@@ -402,6 +406,40 @@ export class ThreeBuildAdapter {
     return { decorId: h.object.userData.decorId, point: { x: h.point.x, y: h.point.y, z: h.point.z }, t: h.distance };
   }
 
+  // GLB prop decor (core/props.js). Reuse rules, for any-device budgets:
+  // one load per model file, clones share geometry + material; one texture atlas per
+  // pack (every KayKit GLB embeds the identical 15.8 KB atlas — upload it once, not
+  // once per prop). 'primitive' mode skips models entirely: a two-box proxy per prop.
+  _makeProp(g, def, override, box) {
+    const W = def.fp[0] * CELL, D = def.fp[1] * CELL;
+    const proxy = () => { box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, '#7a5232'); box(W * 0.9, 0.06, D * 0.9, 0, def.h + 0.03, 0, '#4b3220'); };
+    if (this.propMode !== 'glb' || !this.T.GLTFLoader) { proxy(); return; }
+    const holder = new this.T.Group(); g.add(holder);
+    const ph = box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, '#888');   // until the model lands
+    let load = this._models.get(def.model);
+    if (!load) {
+      load = new Promise((res, rej) => new this.T.GLTFLoader().load(this.propBase + def.model, gltf => res(gltf.scene), undefined, rej));
+      this._models.set(def.model, load);
+    }
+    load.then(scene => {
+      const m = scene.clone(true);
+      m.traverse(o => {
+        if (!o.isMesh) return;
+        o.castShadow = o.receiveShadow = !override;
+        if (override) { o.material = override; o.raycast = () => {}; }
+        else if (o.material?.map) {   // share the pack atlas across every prop
+          this._atlases ||= new Map();
+          if (!this._atlases.has(def.pack)) this._atlases.set(def.pack, o.material.map);
+          else o.material.map = this._atlases.get(def.pack);
+        }
+      });
+      holder.add(m); ph.visible = false;
+      // picking/ghost code tags decorId on the group at sync time; late meshes need it too
+      const id = g.children[0]?.userData?.decorId ?? holder.parent?.userData?.decorId;
+      if (id != null) m.traverse(o => { o.userData.decorId = id; });
+    }).catch(() => { /* placeholder stays: a missing model never breaks the build */ });
+  }
+
   makeDecor(type, override) {
     const T = this.T, g = new T.Group(), def = this.world.decorDefs[type];
     const cache = this._mc ||= {};
@@ -415,6 +453,7 @@ export class ThreeBuildAdapter {
     const wood = '#7a5232', dark = '#4b3220', iron = '#3d4047', flame = '#ffb347', cloth = '#2f8f86';
     const legs = (w, d, h, t, col) => { for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(t, h, t, sx * (w / 2 - t), h / 2, sz * (d / 2 - t), col); };
     if (def.elec) { buildDevice(type, { T, g, def, W, D, M, box, cyl, cone, override }); return g; }
+    if (def.model) { this._makeProp(g, def, override, box); return g; }
     switch (type) {
       case 'table': box(W - 0.04, 0.06, D - 0.04, 0, def.h - 0.03, 0, wood); legs(W - 0.1, D - 0.1, def.h - 0.06, 0.07, dark); break;
       case 'chair': box(0.4, 0.05, 0.4, 0, 0.45, 0, wood); legs(0.38, 0.38, 0.45, 0.05, dark); box(0.4, 0.5, 0.05, 0, 0.72, -0.18, wood); break;
