@@ -57,6 +57,9 @@ export function bakeFittings({ THREE, view, ids, lit = () => true }) {
   view.syncDecor();
   for (const id of ids) {
     const g = view.decorGroups.get(id), d = view.world.decor.get(id); if (!g || !d) continue;
+    // GLB props export via embedded decorDefs (model + footprint), never as baked
+    // placeholder/proxy boxes — that left a gray box inside every prop in-game.
+    if (view.world.decorDefs[d.type]?.model) continue;
     g.updateWorldMatrix(true, true);
     walk(g, id, view.world.decorDefs[d.type].elec);
   }

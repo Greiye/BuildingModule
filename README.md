@@ -224,10 +224,11 @@ Games import the ES modules in `core/` and `adapters/` directly; the bundle is o
 ## Smooth roofs
 
 Menu -> Gable/Hip roof adds a flat-shaded prism roof over the current building footprint
-at a snapped pitch (30/45/60 degrees, Menu -> Roof pitch cycles), 0.3 m overhang, one
-mesh / <=12 tris per roof — low-poly without voxel steps. Roof records
+at a snapped pitch (30/45/60 degrees, Menu -> Roof pitch cycles), 0.3 m overhang, three meshes (slopes / gable ends in wall colour /
+ridge cap) / <=20 tris per roof — low-poly without voxel steps. Roof records
 (`{kind,x0,z0,x1,z1,y,pitch,overhang,color}`, metres) save in the optional `roofs`
-field; old readers ignore it. Pitch doubles as movement data for game adapters
+field and in building-file exports (`roofs`, pitch included); old readers ignore it.
+Roof add/remove is undoable. Pitch doubles as movement data for game adapters
 (30 walkable, 45 slide, 60 wall). Manual slope pieces for custom roofs are the
 planned follow-up; generator output is the same record either way.
 
@@ -244,3 +245,21 @@ and time spent (`core/comfort.js`). Menu -> Use nearest comfort item demos it.
 
 Resource costs (`wood/stone/iron/thatch`) exist on every def via `resourceCost()` and
 in World totals — all zero for now, fill in per-def `resources` when a game turns them on.
+
+## Export, validation, atlas note
+
+Building files embed `decorDefs` for every decor type used (model, footprint, height,
+comfort, tris) so game readers never mirror the sandbox catalog; GLB props export via
+those defs, not as baked placeholder boxes. Menu -> Validate building runs
+`core/validate.js` (connectivity, support, prop-tri budget, draw estimate, roof pitch,
+comfort/roof presence) before export.
+
+Atlas warning: the dungeon GLBs in `assets/props/dungeon/` are textureless — the shared
+`atlas.png` is assigned at runtime by the sandbox adapter. Loaded anywhere else (Godot,
+Blender) without that atlas they render white; copy the embedded-atlas originals for
+other engines, or assign `atlas.png` as the base-colour texture. If the atlas fails to
+load in the sandbox, props fall back to a warm tint instead of white.
+
+Comfort buffs are timed state (`ComfortBuff` in `core/comfort.js`: apply/tick/expire,
+remaining shown in the top bar). Resource stockpiles exist (`canAfford`/`spendResources`,
+World totals) with all costs still zero.

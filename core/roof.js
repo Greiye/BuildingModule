@@ -1,6 +1,6 @@
 // Smooth low-poly roofs: flat-shaded prisms at snapped pitches (30/45/60), not voxel steps.
 // A roof is plain save data { kind:'gable'|'hip', x0,z0,x1,z1, y, pitch, overhang, color }
-// in metres; renderers build one mesh per roof. Pitch is gameplay data too: 30 walkable,
+// in metres; renderers build slope/end/ridge meshes per roof. Pitch is gameplay data too: 30 walkable,
 // 45 slide, 60 wall (Parkour reader keys movement rules off it).
 export const ROOF_PITCHES = [30, 45, 60];
 
@@ -9,9 +9,10 @@ export function roofGeometry({ kind = 'gable', x0, z0, x1, z1, y, pitch = 45, ov
   const o = overhang, a = x0 - o, b = x1 + o, c = z0 - o, d = z1 + o;
   const w = b - a, dep = d - c, alongX = w >= dep;
   const rise = Math.tan(pitch * Math.PI / 180) * (alongX ? dep : w) / 2;
-  const ry = y + rise, tris = [];
-  const tri = (p, q, r) => tris.push(...p, ...q, ...r);
+  const ry = y + rise, slopes = [], ends = [], ridge = [];
+  const tri = (p, q, r) => slopes.push(...p, ...q, ...r);
   const quad = (p, q, r, s) => { tri(p, q, r); tri(p, r, s); };
+  const end = (p, q, r) => ends.push(...p, ...q, ...r);
   // ridge segment: gable runs full length; hip insets by half the short span
   const inset = kind === 'hip' ? (alongX ? dep : w) / 2 : 0;
   const r0 = alongX ? [a + inset, ry, (c + d) / 2] : [(a + b) / 2, ry, c + inset];
@@ -20,15 +21,22 @@ export function roofGeometry({ kind = 'gable', x0, z0, x1, z1, y, pitch = 45, ov
   if (alongX) {
     quad(D, C, r1, r0);            // south slope
     quad(B, A, r0, r1);            // north slope
-    if (kind === 'hip') { tri(A, D, r0); tri(C, B, r1); }
-    else { tri(A, D, r0); tri(C, B, r1); }   // gable ends (wall colour handled by renderer groups later)
+    if (kind === 'hip') { tri(A, D, r0); tri(C, B, r1); }   // hip ends are slopes
+    else { end(A, D, r0); end(C, B, r1); }   // gable ends: wall colour, separate mesh
   } else {
     quad(A, D, r1, r0);
     quad(C, B, r0, r1);
-    tri(B, A, r0); tri(D, C, r1);
+    if (kind === 'hip') { tri(B, A, r0); tri(D, C, r1); }
+    else { end(B, A, r0); end(D, C, r1); }
   }
   quad(B, C, D, A);                // underside/eave soffit, closes the solid
-  return { positions: tris, rise, tris: tris.length / 9 };
+  // Ridge cap: a thin strip straddling the ridge, slightly proud of the slopes.
+  const hw = 0.09, lift = 0.04, off = alongX ? [0, 0, hw] : [hw, 0, 0];
+  const rp = (r, sgn) => [r[0] + off[0] * sgn, r[1] + lift, r[2] + off[2] * sgn];
+  const rquad = (p, q, r, s) => { ridge.push(...p, ...q, ...r, ...p, ...r, ...s); };
+  rquad(rp(r0, -1), rp(r1, -1), rp(r1, 1), rp(r0, 1));
+  const positions = [...slopes, ...ends, ...ridge];
+  return { positions, slopes, ends, ridge, rise, tris: positions.length / 9 };
 }
 
 /** Roof over a cell footprint: bounds in cells -> roof record at wall-top height. */

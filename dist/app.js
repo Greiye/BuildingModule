@@ -407,6 +407,7 @@
       this.nextPiece = 1;
       this.markers = [];
       this.roofs = [];
+      this.stockpile = { wood: 0, stone: 0, iron: 0, thatch: 0 };
       this.wires = /* @__PURE__ */ new Map();
       this.power = null;
       this.undoStack = [];
@@ -663,7 +664,7 @@
     }
     // ================= transactions =================
     _begin(kind, group = null) {
-      this.rec = { kind, group, cells: /* @__PURE__ */ new Map(), terrain: /* @__PURE__ */ new Map(), decor: [], collapsed: [], fell: [], wires: /* @__PURE__ */ new Map(), cut: [] };
+      this.rec = { kind, group, cells: /* @__PURE__ */ new Map(), terrain: /* @__PURE__ */ new Map(), decor: [], collapsed: [], fell: [], wires: /* @__PURE__ */ new Map(), cut: [], roofs: null };
     }
     _setWire(k, v) {
       const r = this.rec, prev = this.wires.get(k) ?? null;
@@ -704,7 +705,7 @@
     _commit() {
       const r = this.rec;
       this.rec = null;
-      if (r.cells.size || r.decor.length || r.terrain.size || r.wires.size) {
+      if (r.cells.size || r.decor.length || r.terrain.size || r.wires.size || r.roofs) {
         const last = this.undoStack.at(-1);
         if (r.group != null && last && last.group === r.group) {
           for (const [k, e] of r.cells) {
@@ -726,6 +727,7 @@
           last.collapsed.push(...r.collapsed);
           last.fell.push(...r.fell);
           last.cut.push(...r.cut);
+          if (r.roofs) last.roofs = last.roofs ? [last.roofs[0], r.roofs[1]] : r.roofs;
         } else {
           this.undoStack.push(r);
           if (this.undoStack.length > 200) this.undoStack.shift();
@@ -767,8 +769,15 @@
       this._settle();
       return { ...chk, rec: this._commit() };
     }
-    carve(items) {
-      this._begin("carve");
+    /** Replace the roof list as one undoable step (group merges with e.g. the thatch carve). */
+    setRoofs(roofs, { group = null } = {}) {
+      this._begin("roofs", group);
+      this.rec.roofs = [this.roofs.map((r) => ({ ...r })), roofs.map((r) => ({ ...r }))];
+      this.roofs = roofs.map((r) => ({ ...r }));
+      return this._commit();
+    }
+    carve(items, { group = null } = {}) {
+      this._begin("carve", group);
       for (const c of items) {
         const k = keyOf(c);
         if (this.has(k)) this._set(k, null);
@@ -1003,10 +1012,10 @@
             if (!this.cells.has(hk)) return bad("Needs solid floor under the whole footprint");
             host.push(hk);
           }
-          if (this.cells.has(K(x0 + i, y0, z0 + j))) return bad("Blocked");
+          if (this.cells.has(K(x0 + i, y0, z0 + j))) return bad("Blocked by a block there");
           for (let l = 0; l < layers; l++) {
             const k = K(x0 + i, y0 + l, z0 + j);
-            if (!free(k)) return bad("Blocked");
+            if (!free(k)) return bad(this.occ.has(k) ? "Blocked by furniture there" : "Blocked by a block there");
             occ.push(k);
             if (i + 1 < w && this.walls.has(EK(x0 + i + 1, y0 + l, z0 + j, 1)) || j + 1 < d && this.walls.has(EK(x0 + i, y0 + l, z0 + j + 1, 0))) return bad("A wall is in the way");
           }
@@ -1020,7 +1029,7 @@
       if (def.rule === "wall" && hit.edge) {
         const [ex, ey, ez, a] = hit.edge, front = a === 0 ? [ex, ey, nz > 0 ? ez : ez - 1] : [nx > 0 ? ex : ex - 1, ey, ez];
         const tk = K(...front);
-        if (!free(tk)) return bad("Blocked");
+        if (!free(tk)) return bad("Blocked: something already hangs there");
         const h = this.thin / 2;
         const pos = a === 0 ? { x: (ex + 0.5) * CELL, y: (ey + 0.5) * CELL, z: ez * CELL + nz * h } : { x: ex * CELL + nx * h, y: (ey + 0.5) * CELL, z: (ez + 0.5) * CELL };
         return { valid: true, type, r: 0, pos, yaw: Math.atan2(nx, nz), occ: [tk], host: { cells: [keyOf(hit.edge)] }, bounds: this._shelfBounds(def, pos, nx, nz), cost: def.price };
@@ -1028,14 +1037,14 @@
       if (def.rule === "wall") {
         if (ny !== 0 || hit.ground || hit.piece) return bad("Needs a wall face");
         const tk = K(hx + nx, hy, hz + nz);
-        if (!free(tk)) return bad("Blocked");
+        if (!free(tk)) return bad("Blocked: something already hangs there");
         const pos = { x: (hx + 0.5 + nx * 0.5) * CELL, y: (hy + 0.5) * CELL, z: (hz + 0.5 + nz * 0.5) * CELL };
         return { valid: true, type, r: 0, pos, yaw: Math.atan2(nx, nz), occ: [tk], host: { cells: [K(hx, hy, hz)] }, bounds: this._shelfBounds(def, pos, nx, nz), cost: def.price };
       }
       if (def.rule === "ceiling") {
         if (ny !== -1 || hit.piece) return bad("Needs a ceiling");
         const tk = K(hx, hy - 1, hz);
-        if (!free(tk)) return bad("Blocked");
+        if (!free(tk)) return bad("Blocked: something already hangs there");
         return { valid: true, type, r, pos: { x: (hx + 0.5) * CELL, y: hy * CELL, z: (hz + 0.5) * CELL }, yaw: r * Math.PI / 2, occ: [tk], host: { cells: [K(hx, hy, hz)] }, cost: def.price };
       }
       return bad("Unknown rule");
@@ -1211,6 +1220,7 @@
         if (v) this.wires.set(k, v);
         else this.wires.delete(k);
       }
+      if (rec.roofs) this.roofs = (forward ? rec.roofs[1] : rec.roofs[0]).map((r) => ({ ...r }));
       this._recompute();
       this.emit("change", { kind: forward ? "redo" : "undo", cells: rec.cells, terrain: rec.terrain, decor: [], collapsed: [], fell: [], wires: rec.wires || /* @__PURE__ */ new Map(), cut: [] });
     }
@@ -1344,7 +1354,7 @@
       let wired = 0;
       for (const [, c] of this.nodes()) if (c.e) wired++;
       cost += (this.wires.size + wired) * WIRE_PRICE;
-      return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost, propTris, propCount, resources: { wood: 0, stone: 0, iron: 0, thatch: 0 }, comfortItems: [...this.decor.values()].filter((d) => this.decorDefs[d.type]?.comfort).length };
+      return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost, propTris, propCount, resources: { wood: 0, stone: 0, iron: 0, thatch: 0 }, stockpile: { ...this.stockpile }, roofs: this.roofs.length, comfortItems: [...this.decor.values()].filter((d) => this.decorDefs[d.type]?.comfort).length };
     }
     // ================= persistence =================
     serialize({ terrain = true } = {}) {
@@ -1412,12 +1422,13 @@
     const o = overhang, a = x0 - o, b = x1 + o, c = z0 - o, d = z1 + o;
     const w = b - a, dep = d - c, alongX = w >= dep;
     const rise = Math.tan(pitch * Math.PI / 180) * (alongX ? dep : w) / 2;
-    const ry = y + rise, tris = [];
-    const tri = (p, q, r) => tris.push(...p, ...q, ...r);
+    const ry = y + rise, slopes = [], ends = [], ridge = [];
+    const tri = (p, q, r) => slopes.push(...p, ...q, ...r);
     const quad = (p, q, r, s) => {
       tri(p, q, r);
       tri(p, r, s);
     };
+    const end = (p, q, r) => ends.push(...p, ...q, ...r);
     const inset = kind === "hip" ? (alongX ? dep : w) / 2 : 0;
     const r0 = alongX ? [a + inset, ry, (c + d) / 2] : [(a + b) / 2, ry, c + inset];
     const r1 = alongX ? [b - inset, ry, (c + d) / 2] : [(a + b) / 2, ry, d - inset];
@@ -1429,29 +1440,29 @@
         tri(A, D, r0);
         tri(C, B, r1);
       } else {
-        tri(A, D, r0);
-        tri(C, B, r1);
+        end(A, D, r0);
+        end(C, B, r1);
       }
     } else {
       quad(A, D, r1, r0);
       quad(C, B, r0, r1);
-      tri(B, A, r0);
-      tri(D, C, r1);
+      if (kind === "hip") {
+        tri(B, A, r0);
+        tri(D, C, r1);
+      } else {
+        end(B, A, r0);
+        end(D, C, r1);
+      }
     }
     quad(B, C, D, A);
-    return { positions: tris, rise, tris: tris.length / 9 };
-  }
-  function roofOverCells(cells, CELL2, { kind = "gable", pitch = 45, color = "#c9a75a" } = {}) {
-    if (!cells.length) return null;
-    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9, top = -1e9;
-    for (const [x, y, z] of cells) {
-      x0 = Math.min(x0, x);
-      z0 = Math.min(z0, z);
-      x1 = Math.max(x1, x);
-      z1 = Math.max(z1, z);
-      top = Math.max(top, y);
-    }
-    return { kind, x0: x0 * CELL2, z0: z0 * CELL2, x1: (x1 + 1) * CELL2, z1: (z1 + 1) * CELL2, y: (top + 1) * CELL2, pitch, overhang: 0.3, color };
+    const hw = 0.09, lift = 0.04, off = alongX ? [0, 0, hw] : [hw, 0, 0];
+    const rp = (r, sgn) => [r[0] + off[0] * sgn, r[1] + lift, r[2] + off[2] * sgn];
+    const rquad = (p, q, r, s) => {
+      ridge.push(...p, ...q, ...r, ...p, ...r, ...s);
+    };
+    rquad(rp(r0, -1), rp(r1, -1), rp(r1, 1), rp(r0, 1));
+    const positions = [...slopes, ...ends, ...ridge];
+    return { positions, slopes, ends, ridge, rise, tris: positions.length / 9 };
   }
 
   // core/comfort.js
@@ -1474,6 +1485,253 @@
       if (def?.comfort) out.push({ id: d.id, type: d.type, name: def.name, comfort: def.comfort, use: def.use || "sit", pos: d.pos });
     }
     return out;
+  }
+  var ComfortBuff = class {
+    constructor() {
+      this.buff = null;
+      this.remaining = 0;
+    }
+    // remaining: seconds
+    apply(def, secondsUsed = 10) {
+      const b = useComfort(def, secondsUsed);
+      if (!b) return null;
+      const dur = b.restedMinutes * 60;
+      if (!this.buff || b.level >= this.buff.level || dur > this.remaining) {
+        this.buff = b;
+        this.remaining = Math.max(this.remaining, dur);
+      }
+      return this.buff;
+    }
+    get active() {
+      return !!this.buff && this.remaining > 0;
+    }
+    tick(dt) {
+      if (!this.active) return false;
+      this.remaining -= dt;
+      if (this.remaining > 0) return false;
+      this.buff = null;
+      this.remaining = 0;
+      return true;
+    }
+    label() {
+      if (!this.active) return "";
+      const m = Math.ceil(this.remaining / 60);
+      return `Rested ${m} min \xB7 stamina regen \xD7${this.buff.staminaRegenMul.toFixed(1)}`;
+    }
+  };
+
+  // core/BuildingFile.js
+  var BUILDING_FORMAT = "iron-sparrow-building";
+  var BUILDING_VERSION = 1;
+  var DISTRICTS = ["downtown", "market", "industrial", "residential", "ruined"];
+  var FRONTS = ["-z", "+z", "-x", "+x"];
+  var GAME_TILE = 4;
+  var STOREY = 3;
+  var SIDE_FRONT = { n: "-z", s: "+z", w: "-x", e: "+x" };
+  function connectedStructure(world, start) {
+    const seen = /* @__PURE__ */ new Set();
+    if (start == null || !world.has(start)) return seen;
+    const q = [start];
+    seen.add(start);
+    while (q.length) {
+      const k = q.pop();
+      for (const [n] of world.neighbors(k)) if (!seen.has(n) && world.has(n)) {
+        seen.add(n);
+        q.push(n);
+      }
+    }
+    return seen;
+  }
+  function boundsOf(world, keys = null) {
+    const b = { x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity };
+    const add2 = (x0, y0, z0, x1, y1, z1) => {
+      b.x0 = Math.min(b.x0, x0);
+      b.y0 = Math.min(b.y0, y0);
+      b.z0 = Math.min(b.z0, z0);
+      b.x1 = Math.max(b.x1, x1);
+      b.y1 = Math.max(b.y1, y1);
+      b.z1 = Math.max(b.z1, z1);
+    };
+    const each = keys ? keys : [...world.cells.keys(), ...world.walls.keys(), ...world.pieces.keys()];
+    for (const k of each) {
+      if (typeof k === "string") {
+        const p = world.pieces.get(k);
+        if (p) add2(p.aabb.min.x, p.aabb.min.y, p.aabb.min.z, p.aabb.max.x, p.aabb.max.y, p.aabb.max.z);
+      } else if (world.has(k)) add2(...world.boxOf(k));
+    }
+    return Number.isFinite(b.x0) ? b : null;
+  }
+  var inside = (b, p, pad = 0.01) => p && p.x >= b.x0 - pad && p.x <= b.x1 + pad && p.y >= b.y0 - pad && p.y <= b.y1 + pad && p.z >= b.z0 - pad && p.z <= b.z1 + pad;
+  function extractStructure(world, keys = null) {
+    const full = world.serialize({ terrain: false });
+    delete full.terrain;
+    if (!keys) return full;
+    const keep = keys instanceof Set ? keys : new Set(keys);
+    const b = boundsOf(world, keep);
+    full.cells = full.cells.filter(([x, y, z]) => keep.has(K(x, y, z)));
+    full.walls = full.walls.filter(([x, y, z, a]) => keep.has(EK(x, y, z, a)));
+    full.pieces = full.pieces.filter(([id]) => keep.has(PK(id)));
+    const decorIds = /* @__PURE__ */ new Set();
+    const hosted = (d) => d.host?.decor != null ? decorIds.has(d.host.decor) : d.host?.cells?.length ? d.host.cells.every((k) => keep.has(k)) : !!b && inside(b, d.pos, 1);
+    for (let more = true; more; ) {
+      more = false;
+      for (const d of full.decor) if (!decorIds.has(d.id) && hosted(d)) {
+        decorIds.add(d.id);
+        more = true;
+      }
+    }
+    full.decor = full.decor.filter((d) => decorIds.has(d.id));
+    if (full.roofs) {
+      full.roofs = b ? full.roofs.filter((r) => r.x1 >= b.x0 - 1 && r.x0 <= b.x1 + 1 && r.z1 >= b.z0 - 1 && r.z0 <= b.z1 + 1) : [];
+      if (!full.roofs.length) delete full.roofs;
+    }
+    full.markers = b ? (full.markers || []).filter((m) => inside(b, m, 1)) : [];
+    if (full.wired) full.wired = full.wired.filter((it) => keep.has(keyOf(it)));
+    if (full.wires) full.wires = full.wires.filter(([x, y, z, h]) => h === 0 ? !!b && inside(b, { x: (x + 0.5) * CELL, y: y * CELL, z: (z + 0.5) * CELL }, 1) : keep.has(keyOf(h)));
+    if (full.wires && !full.wires.length && !full.wired?.length) {
+      delete full.wires;
+      delete full.wired;
+    }
+    return full;
+  }
+  function guessFront(save) {
+    const e = (save.markers || []).find((m) => m.kind === "entrance" && SIDE_FRONT[m.side]);
+    return e ? SIDE_FRONT[e.side] : findDoorway(save)?.front ?? null;
+  }
+  function findDoorway(save) {
+    const cells = /* @__PURE__ */ new Set(), edges = [/* @__PURE__ */ new Set(), /* @__PURE__ */ new Set()], key = (u, y, v) => `${u},${y},${v}`;
+    let y0 = Infinity;
+    for (const [x, y, z] of save.cells || []) {
+      cells.add(key(x, y, z));
+      y0 = Math.min(y0, y);
+    }
+    for (const [x, y, z, a] of save.walls || []) {
+      edges[a].add(key(x, y, z));
+      y0 = Math.min(y0, y);
+    }
+    let best = null;
+    for (const a of [0, 1]) {
+      const cell = (u, y, v) => cells.has(a ? key(v, y, u) : key(u, y, v)), edge = (u, y, v) => edges[a].has(a ? key(v, y, u) : key(u, y, v));
+      for (const [kind, wall2] of [["edge", edge], ["cell", cell]]) {
+        const spans = /* @__PURE__ */ new Map();
+        let v0 = Infinity, v1 = -Infinity;
+        for (const [set, isCell] of [[edges[a], false], [cells, true]]) for (const k of set) {
+          const [x, , z] = k.split(",").map(Number), u = a ? z : x, v = a ? x : z;
+          v0 = Math.min(v0, v);
+          v1 = Math.max(v1, v);
+          if (isCell !== (kind === "cell")) continue;
+          const s = spans.get(v);
+          if (s) {
+            s[0] = Math.min(s[0], u);
+            s[1] = Math.max(s[1], u);
+          } else spans.set(v, [u, u]);
+        }
+        for (const [v, [u0, u1]] of spans) for (let y = y0; y <= y0 + 2; y++) {
+          const open = (u) => [0, 1, 2, 3].every((i) => !wall2(u, y + i, v) && !cell(u, y + i, v));
+          const blocked = (u, dir) => {
+            for (let q = v + (dir > 0 ? 1 : -1); q >= v0 - 1 && q <= v1 + 1; q += dir) if (edge(u, y + 2, q) || cell(u, y + 2, q)) return true;
+            return kind === "edge" && cell(u, y + 2, dir > 0 ? v : v - 1);
+          };
+          for (let u = u0 + 1; u < u1; u++) {
+            if (!open(u) || !wall2(u - 1, y + 1, v)) continue;
+            let n = 1;
+            while (u + n <= u1 && open(u + n)) n++;
+            const lintel = [4, 5, 6, 7].some((i) => wall2(u, y + i, v));
+            if (n <= 6 && lintel && wall2(u + n, y + 1, v)) {
+              const mid = u + (n >> 1), out = [-1, 1].filter((dir) => !blocked(mid, dir));
+              if (out.length === 1 && (!best || n > best.width)) best = { front: a ? out[0] < 0 ? "-x" : "+x" : out[0] < 0 ? "-z" : "+z", width: n };
+            }
+            u += n;
+          }
+        }
+      }
+    }
+    return best;
+  }
+  function measureSave(world, keys = null, front = "-z") {
+    const b = boundsOf(world, keys);
+    if (!b) return null;
+    const sx = b.x1 - b.x0, sz = b.z1 - b.z0, h = b.y1 - b.y0;
+    const across = front === "-x" || front === "+x" ? sz : sx, deep = front === "-x" || front === "+x" ? sx : sz;
+    const tiles = (m) => Math.max(1, Math.ceil((m + 0.85) / GAME_TILE));
+    return { w: across, d: deep, h, tw: tiles(across), td: tiles(deep), floors: Math.max(1, Math.round((h - 1) / STOREY)) };
+  }
+  function decorSolids(save, defs = DECOR) {
+    const out = [];
+    for (const d of save.decor || []) {
+      const def = defs[d.type];
+      if (!def || def.rule !== "floor" || def.flat || !(def.h >= 0.4) || def.elec?.door) continue;
+      const [w, dd] = def.fp || [1, 1], r32 = (v) => Math.round(v * 1e3) / 1e3;
+      out.push([d.pos.x, d.pos.y + def.h / 2, d.pos.z, w * CELL - 0.04, def.h, dd * CELL - 0.04, d.yaw || 0].map(r32));
+    }
+    return out;
+  }
+  function usedDecorDefs(save, defs = DECOR) {
+    const out = {}, FIELDS = ["name", "rule", "fp", "h", "surface", "flat", "price", "glow", "comfort", "use", "model", "scale", "tris", "atlas", "pack", "group", "resources"];
+    for (const d of save.decor || []) {
+      const def = defs[d.type];
+      if (!def || out[d.type]) continue;
+      out[d.type] = Object.fromEntries(FIELDS.filter((f) => def[f] !== void 0).map((f) => [f, def[f]]));
+    }
+    return out;
+  }
+  function toBuildingFile(world, { name, districts = null, front = null, weight = 1, vines = null, keys = null, fittings = null } = {}) {
+    const save = extractStructure(world, keys);
+    if (!save.cells.length && !save.walls.length && !save.pieces.length) throw new Error("Nothing to export: the selection has no blocks, walls or pieces");
+    const nm = String(name ?? "").trim();
+    if (!nm) throw new Error("Give the building a name");
+    const f = front || guessFront(save) || "-z";
+    if (!FRONTS.includes(f)) throw new Error(`Front must be one of ${FRONTS.join(" ")}`);
+    const ds = districts && districts.length ? [...new Set(districts)] : null;
+    if (ds) {
+      for (const d of ds) if (!DISTRICTS.includes(d)) throw new Error(`Unknown district "${d}"`);
+    }
+    const wt = Number(weight);
+    if (!(wt > 0 && wt <= 100)) throw new Error("Weight must be above 0 and at most 100");
+    const vn = vines == null ? null : Number(vines);
+    if (vn != null && !(vn >= 0 && vn <= 2)) throw new Error("Vines must be from 0 to 2");
+    const power = world.power ? world.power.circuits(save.decor.map((d) => d.id)) : null;
+    const fit = fittings && save.decor.length ? fittings(save.decor.map((d) => d.id)) : null;
+    const decorDefs = usedDecorDefs(save, world.decorDefs);
+    return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...ds ? { districts: ds } : {}, front: f, weight: wt, ...vn != null ? { vines: vn } : {}, world: save, ...power?.devices.length ? { power } : {}, ...save.roofs?.length ? { roofs: save.roofs } : {}, ...Object.keys(decorDefs).length ? { decorDefs } : {}, ...fit ? { fittings: { ...fit, solids: decorSolids(save, world.decorDefs) } } : {} };
+  }
+  function buildingFileName(name) {
+    const slug = String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "building";
+    return `${slug}.building.json`;
+  }
+
+  // core/validate.js
+  var PROP_TRI_BUDGET = 5e3;
+  function validateBuilding(world, { triBudget = PROP_TRI_BUDGET } = {}) {
+    const issues = [], warnings = [], s = world.stats();
+    const nodes = [...world.cells.keys(), ...world.walls.keys(), ...world.pieces.keys()];
+    if (!nodes.length) issues.push("Nothing built: no blocks, walls or pieces");
+    const seen = /* @__PURE__ */ new Set();
+    let components = 0, largest = 0;
+    for (const k of nodes) {
+      if (seen.has(k)) continue;
+      const comp = connectedStructure(world, k);
+      for (const c of comp) seen.add(c);
+      components++;
+      largest = Math.max(largest, comp.size);
+    }
+    if (components > 1) warnings.push(`${components} disconnected structures (${largest} of ${nodes.length} pieces in the largest) \u2014 export picks one`);
+    let weak = 0;
+    for (const [k, c] of world.nodes()) if ((world.support.get(k) ?? -Infinity) < world.mats[c.m].minSupport) weak++;
+    if (weak) issues.push(`${weak} unsupported piece${weak === 1 ? "" : "s"} will collapse`);
+    const draws = Object.keys(s.byMat).length + s.decor + (world.roofs?.length || 0) * 3;
+    if (s.propTris > triBudget) warnings.push(`Prop triangles ${s.propTris.toLocaleString()} over the ${triBudget.toLocaleString()}/room budget`);
+    for (const r of world.roofs || []) if (!ROOF_PITCHES.includes(r.pitch)) issues.push(`Roof pitch ${r.pitch}\xB0 is not 30/45/60`);
+    if (!world.roofs?.length) warnings.push("No smooth roof (stepped blocks or open top)");
+    if (!s.comfortItems) warnings.push("No comfort items \u2014 nothing to sit/sleep/warm at");
+    const unknown = [...new Set([...world.decor.values()].map((d) => d.type).filter((t) => !world.decorDefs[t]))];
+    if (unknown.length) issues.push(`Unknown decor types: ${unknown.join(", ")}`);
+    return {
+      ok: !issues.length,
+      issues,
+      warnings,
+      stats: { components, nodes: nodes.length, weak, propTris: s.propTris, draws, roofs: world.roofs?.length || 0, comfortItems: s.comfortItems }
+    };
   }
 
   // core/props.js
@@ -1975,6 +2233,9 @@
     }
   }
 
+  // core/lod.js
+  var lodFar = (dist2, lodDist) => lodDist > 0 && dist2 > lodDist;
+
   // core/InteriorGen.js
   function rng(seed) {
     let a = seed >>> 0 || 1;
@@ -2371,172 +2632,6 @@
       if (d) remap.set(pv.scratchId, d.id);
     }
     return { ok: true, markers, skipped: pending.length };
-  }
-
-  // core/BuildingFile.js
-  var BUILDING_FORMAT = "iron-sparrow-building";
-  var BUILDING_VERSION = 1;
-  var DISTRICTS = ["downtown", "market", "industrial", "residential", "ruined"];
-  var FRONTS = ["-z", "+z", "-x", "+x"];
-  var GAME_TILE = 4;
-  var STOREY = 3;
-  var SIDE_FRONT = { n: "-z", s: "+z", w: "-x", e: "+x" };
-  function connectedStructure(world, start) {
-    const seen = /* @__PURE__ */ new Set();
-    if (start == null || !world.has(start)) return seen;
-    const q = [start];
-    seen.add(start);
-    while (q.length) {
-      const k = q.pop();
-      for (const [n] of world.neighbors(k)) if (!seen.has(n) && world.has(n)) {
-        seen.add(n);
-        q.push(n);
-      }
-    }
-    return seen;
-  }
-  function boundsOf(world, keys = null) {
-    const b = { x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity };
-    const add2 = (x0, y0, z0, x1, y1, z1) => {
-      b.x0 = Math.min(b.x0, x0);
-      b.y0 = Math.min(b.y0, y0);
-      b.z0 = Math.min(b.z0, z0);
-      b.x1 = Math.max(b.x1, x1);
-      b.y1 = Math.max(b.y1, y1);
-      b.z1 = Math.max(b.z1, z1);
-    };
-    const each = keys ? keys : [...world.cells.keys(), ...world.walls.keys(), ...world.pieces.keys()];
-    for (const k of each) {
-      if (typeof k === "string") {
-        const p = world.pieces.get(k);
-        if (p) add2(p.aabb.min.x, p.aabb.min.y, p.aabb.min.z, p.aabb.max.x, p.aabb.max.y, p.aabb.max.z);
-      } else if (world.has(k)) add2(...world.boxOf(k));
-    }
-    return Number.isFinite(b.x0) ? b : null;
-  }
-  var inside = (b, p, pad = 0.01) => p && p.x >= b.x0 - pad && p.x <= b.x1 + pad && p.y >= b.y0 - pad && p.y <= b.y1 + pad && p.z >= b.z0 - pad && p.z <= b.z1 + pad;
-  function extractStructure(world, keys = null) {
-    const full = world.serialize({ terrain: false });
-    delete full.terrain;
-    if (!keys) return full;
-    const keep = keys instanceof Set ? keys : new Set(keys);
-    const b = boundsOf(world, keep);
-    full.cells = full.cells.filter(([x, y, z]) => keep.has(K(x, y, z)));
-    full.walls = full.walls.filter(([x, y, z, a]) => keep.has(EK(x, y, z, a)));
-    full.pieces = full.pieces.filter(([id]) => keep.has(PK(id)));
-    const decorIds = /* @__PURE__ */ new Set();
-    const hosted = (d) => d.host?.decor != null ? decorIds.has(d.host.decor) : d.host?.cells?.length ? d.host.cells.every((k) => keep.has(k)) : !!b && inside(b, d.pos, 1);
-    for (let more = true; more; ) {
-      more = false;
-      for (const d of full.decor) if (!decorIds.has(d.id) && hosted(d)) {
-        decorIds.add(d.id);
-        more = true;
-      }
-    }
-    full.decor = full.decor.filter((d) => decorIds.has(d.id));
-    full.markers = b ? (full.markers || []).filter((m) => inside(b, m, 1)) : [];
-    if (full.wired) full.wired = full.wired.filter((it) => keep.has(keyOf(it)));
-    if (full.wires) full.wires = full.wires.filter(([x, y, z, h]) => h === 0 ? !!b && inside(b, { x: (x + 0.5) * CELL, y: y * CELL, z: (z + 0.5) * CELL }, 1) : keep.has(keyOf(h)));
-    if (full.wires && !full.wires.length && !full.wired?.length) {
-      delete full.wires;
-      delete full.wired;
-    }
-    return full;
-  }
-  function guessFront(save) {
-    const e = (save.markers || []).find((m) => m.kind === "entrance" && SIDE_FRONT[m.side]);
-    return e ? SIDE_FRONT[e.side] : findDoorway(save)?.front ?? null;
-  }
-  function findDoorway(save) {
-    const cells = /* @__PURE__ */ new Set(), edges = [/* @__PURE__ */ new Set(), /* @__PURE__ */ new Set()], key = (u, y, v) => `${u},${y},${v}`;
-    let y0 = Infinity;
-    for (const [x, y, z] of save.cells || []) {
-      cells.add(key(x, y, z));
-      y0 = Math.min(y0, y);
-    }
-    for (const [x, y, z, a] of save.walls || []) {
-      edges[a].add(key(x, y, z));
-      y0 = Math.min(y0, y);
-    }
-    let best = null;
-    for (const a of [0, 1]) {
-      const cell = (u, y, v) => cells.has(a ? key(v, y, u) : key(u, y, v)), edge = (u, y, v) => edges[a].has(a ? key(v, y, u) : key(u, y, v));
-      for (const [kind, wall2] of [["edge", edge], ["cell", cell]]) {
-        const spans = /* @__PURE__ */ new Map();
-        let v0 = Infinity, v1 = -Infinity;
-        for (const [set, isCell] of [[edges[a], false], [cells, true]]) for (const k of set) {
-          const [x, , z] = k.split(",").map(Number), u = a ? z : x, v = a ? x : z;
-          v0 = Math.min(v0, v);
-          v1 = Math.max(v1, v);
-          if (isCell !== (kind === "cell")) continue;
-          const s = spans.get(v);
-          if (s) {
-            s[0] = Math.min(s[0], u);
-            s[1] = Math.max(s[1], u);
-          } else spans.set(v, [u, u]);
-        }
-        for (const [v, [u0, u1]] of spans) for (let y = y0; y <= y0 + 2; y++) {
-          const open = (u) => [0, 1, 2, 3].every((i) => !wall2(u, y + i, v) && !cell(u, y + i, v));
-          const blocked = (u, dir) => {
-            for (let q = v + (dir > 0 ? 1 : -1); q >= v0 - 1 && q <= v1 + 1; q += dir) if (edge(u, y + 2, q) || cell(u, y + 2, q)) return true;
-            return kind === "edge" && cell(u, y + 2, dir > 0 ? v : v - 1);
-          };
-          for (let u = u0 + 1; u < u1; u++) {
-            if (!open(u) || !wall2(u - 1, y + 1, v)) continue;
-            let n = 1;
-            while (u + n <= u1 && open(u + n)) n++;
-            const lintel = [4, 5, 6, 7].some((i) => wall2(u, y + i, v));
-            if (n <= 6 && lintel && wall2(u + n, y + 1, v)) {
-              const mid = u + (n >> 1), out = [-1, 1].filter((dir) => !blocked(mid, dir));
-              if (out.length === 1 && (!best || n > best.width)) best = { front: a ? out[0] < 0 ? "-x" : "+x" : out[0] < 0 ? "-z" : "+z", width: n };
-            }
-            u += n;
-          }
-        }
-      }
-    }
-    return best;
-  }
-  function measureSave(world, keys = null, front = "-z") {
-    const b = boundsOf(world, keys);
-    if (!b) return null;
-    const sx = b.x1 - b.x0, sz = b.z1 - b.z0, h = b.y1 - b.y0;
-    const across = front === "-x" || front === "+x" ? sz : sx, deep = front === "-x" || front === "+x" ? sx : sz;
-    const tiles = (m) => Math.max(1, Math.ceil((m + 0.85) / GAME_TILE));
-    return { w: across, d: deep, h, tw: tiles(across), td: tiles(deep), floors: Math.max(1, Math.round((h - 1) / STOREY)) };
-  }
-  function decorSolids(save, defs = DECOR) {
-    const out = [];
-    for (const d of save.decor || []) {
-      const def = defs[d.type];
-      if (!def || def.rule !== "floor" || def.flat || !(def.h >= 0.4) || def.elec?.door) continue;
-      const [w, dd] = def.fp || [1, 1], r32 = (v) => Math.round(v * 1e3) / 1e3;
-      out.push([d.pos.x, d.pos.y + def.h / 2, d.pos.z, w * CELL - 0.04, def.h, dd * CELL - 0.04, d.yaw || 0].map(r32));
-    }
-    return out;
-  }
-  function toBuildingFile(world, { name, districts = null, front = null, weight = 1, vines = null, keys = null, fittings = null } = {}) {
-    const save = extractStructure(world, keys);
-    if (!save.cells.length && !save.walls.length && !save.pieces.length) throw new Error("Nothing to export: the selection has no blocks, walls or pieces");
-    const nm = String(name ?? "").trim();
-    if (!nm) throw new Error("Give the building a name");
-    const f = front || guessFront(save) || "-z";
-    if (!FRONTS.includes(f)) throw new Error(`Front must be one of ${FRONTS.join(" ")}`);
-    const ds = districts && districts.length ? [...new Set(districts)] : null;
-    if (ds) {
-      for (const d of ds) if (!DISTRICTS.includes(d)) throw new Error(`Unknown district "${d}"`);
-    }
-    const wt = Number(weight);
-    if (!(wt > 0 && wt <= 100)) throw new Error("Weight must be above 0 and at most 100");
-    const vn = vines == null ? null : Number(vines);
-    if (vn != null && !(vn >= 0 && vn <= 2)) throw new Error("Vines must be from 0 to 2");
-    const power = world.power ? world.power.circuits(save.decor.map((d) => d.id)) : null;
-    const fit = fittings && save.decor.length ? fittings(save.decor.map((d) => d.id)) : null;
-    return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...ds ? { districts: ds } : {}, front: f, weight: wt, ...vn != null ? { vines: vn } : {}, world: save, ...power?.devices.length ? { power } : {}, ...fit ? { fittings: { ...fit, solids: decorSolids(save) } } : {} };
-  }
-  function buildingFileName(name) {
-    const slug = String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "building";
-    return `${slug}.building.json`;
   }
 
   // core/Vines.js
@@ -3265,13 +3360,19 @@
       this._roofGroup = new this.T.Group();
       this.root.add(this._roofGroup);
       for (const r of this.world.roofs || []) {
-        const { positions } = roofGeometry(r);
-        const geo = new this.T.BufferGeometry();
-        geo.setAttribute("position", new this.T.Float32BufferAttribute(positions, 3));
-        geo.computeVertexNormals();
-        const m = new this.T.Mesh(geo, new this.T.MeshStandardMaterial({ color: r.color || "#c9a75a", roughness: 0.9, flatShading: true, side: this.T.DoubleSide }));
-        m.castShadow = m.receiveShadow = true;
-        this._roofGroup.add(m);
+        const g = roofGeometry(r);
+        const part = (positions, color) => {
+          if (!positions.length) return;
+          const geo = new this.T.BufferGeometry();
+          geo.setAttribute("position", new this.T.Float32BufferAttribute(positions, 3));
+          geo.computeVertexNormals();
+          const m = new this.T.Mesh(geo, new this.T.MeshStandardMaterial({ color, roughness: 0.9, flatShading: true, side: this.T.DoubleSide }));
+          m.castShadow = m.receiveShadow = true;
+          this._roofGroup.add(m);
+        };
+        part(g.slopes, r.color || "#c9a75a");
+        part(g.ends, r.wallColor || "#e4dccb");
+        part(g.ridge, r.ridgeColor || "#6f4a2c");
       }
     }
     rebuild() {
@@ -3484,12 +3585,25 @@
           } else if (def.atlas) {
             this._atlases || (this._atlases = /* @__PURE__ */ new Map());
             if (!this._atlases.has(def.pack)) {
-              const tex = new this.T.TextureLoader().load(this.propBase + def.atlas);
+              const tex = new this.T.TextureLoader().load(
+                this.propBase + def.atlas,
+                void 0,
+                void 0,
+                () => {
+                  this._atlasFailed = true;
+                  o.material.map = null;
+                  o.material.color.setStyle("#8a6a4a");
+                  o.material.needsUpdate = true;
+                }
+              );
               tex.flipY = false;
               if (this.T.sRGBEncoding) tex.encoding = this.T.sRGBEncoding;
               this._atlases.set(def.pack, tex);
             }
-            o.material.map = this._atlases.get(def.pack);
+            if (this._atlasFailed) {
+              o.material.map = null;
+              o.material.color.setStyle("#8a6a4a");
+            } else o.material.map = this._atlases.get(def.pack);
             o.material.needsUpdate = true;
           }
         });
@@ -3817,7 +3931,7 @@
         this._lodProps = this._lodProps.filter((e2) => e2.g.parent);
         for (const e2 of this._lodProps) {
           e2.holder.getWorldPosition(this.v);
-          const far = this.v.distanceTo(camPos) > this.lodDist;
+          const far = lodFar(this.v.distanceTo(camPos), this.lodDist);
           e2.holder.visible = !far;
           e2.proxyGroup.visible = far;
         }
@@ -4139,6 +4253,57 @@
     w.undoStack.length = 0;
     w.redoStack.length = 0;
     return w;
+  }
+
+  // demo/showcase.js
+  function buildShowcase(w, ox = 34, oz = 0) {
+    const X1 = ox + 11, Z1 = oz + 9, H2 = 6;
+    const room = w.roomEdges([ox, 0, oz], [X1, 0, Z1], H2);
+    w.place(room.filter((c) => c.length === 3), "stone");
+    w.place(room.filter((c) => c.length === 4), "plaster");
+    w.carve(w.edgeRun([ox + 6, 1, Z1 + 1, 0], 2, 4));
+    for (const x of [ox + 3, ox + 9]) w.carve(w.edgeRun([x, 3, Z1 + 1, 0], 2, 2));
+    w.setRoofs([...w.roofs || [], {
+      kind: "gable",
+      x0: ox * 0.5,
+      z0: oz * 0.5,
+      x1: (X1 + 1) * 0.5,
+      z1: (Z1 + 1) * 0.5,
+      y: (H2 + 1) * 0.5,
+      pitch: 45,
+      overhang: 0.3,
+      color: "#a85a3f"
+    }]);
+    const floor2 = (type, x, z, rot = 0) => w.placeDecor(w.decorPreview(
+      type,
+      { cell: [ox + x, 0, oz + z], normal: [0, 1, 0], point: { x: (ox + x) * 0.5, y: 0.5, z: (oz + z) * 0.5 } },
+      rot
+    ));
+    floor2("propBed", 9, 2);
+    floor2("propTableLong", 3, 5);
+    floor2("propChair", 1, 5, 1);
+    floor2("propStool", 1, 4, 1);
+    floor2("propChest", 11, 1);
+    floor2("propBarrel", 11, 6);
+    floor2("propCrate", 10, 8);
+    floor2("propShelf", 5, 0);
+    floor2("propCandles", 6, 8);
+    floor2("propCoinStack", 8, 8);
+    floor2("hearth", 5, 1);
+    floor2("rug", 6, 5);
+    floor2("bookshelf", 9, 9);
+    const wall2 = (type, edge, n) => w.placeDecor(w.decorPreview(type, { edge, cell: [0, 0, 0], normal: n, point: { x: 0, y: 0, z: 0 } }));
+    wall2("torch", [ox, 4, oz + 3, 1], [1, 0, 0]);
+    wall2("banner", [ox + 8, 5, Z1 + 1, 0], [0, 0, 1]);
+    wall2("painting", [ox + 5, 4, oz, 0], [0, 0, 1]);
+    const piece = (defId, x, y, z, yaw = 0) => {
+      const pv = w.piecePreview(defId, "core", { x, y, z }, yaw, { snap: "grid" });
+      if (pv?.valid) w.placePiece(pv);
+    };
+    piece("pole", (ox + 2) * 0.5, 0, (Z1 + 3) * 0.5);
+    piece("pole", (ox + 10) * 0.5, 0, (Z1 + 3) * 0.5);
+    piece("beam", (ox + 6) * 0.5, 2, (Z1 + 3) * 0.5);
+    return { x: (ox + 6) * 0.5, z: (oz + 5) * 0.5 };
   }
 
   // demo/parkour.js
@@ -5031,6 +5196,7 @@
     for (const id of ids) {
       const g = view.decorGroups.get(id), d = view.world.decor.get(id);
       if (!g || !d) continue;
+      if (view.world.decorDefs[d.type]?.model) continue;
       g.updateWorldMatrix(true, true);
       walk(g, id, view.world.decorDefs[d.type].elec);
     }
@@ -5039,7 +5205,7 @@
 
   // src/thumbs.js
   function makeThumbs({ THREE, view, world, size = 128 }) {
-    const cache2 = /* @__PURE__ */ new Map(), queue = /* @__PURE__ */ new Map();
+    const cache2 = /* @__PURE__ */ new Map(), queue = /* @__PURE__ */ new Map(), attempts = /* @__PURE__ */ new Map();
     let gl = null, failed = false, busy = false;
     const setup = () => {
       const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
@@ -5105,12 +5271,20 @@
       renderer.render(scene, cam);
       scene.remove(m);
       m.traverse((o) => {
-        o.geometry?.dispose();
         if (o.material?.userData.elecGlow) o.material.dispose();
       });
       g.clearRect(0, 0, size, size);
       g.drawImage(renderer.domElement, 0, 0);
       return out.toDataURL();
+    }
+    function isBlank() {
+      try {
+        const { g } = gl, d = g.getImageData(0, 0, size, size).data;
+        for (let i = 3; i < d.length; i += 16) if (d[i] > 8) return false;
+        return true;
+      } catch {
+        return false;
+      }
     }
     function work() {
       const t = performance.now();
@@ -5123,14 +5297,23 @@
           continue;
         }
         queue.delete(key);
+        let url;
         try {
-          cache2.set(key, draw(key));
+          url = draw(key);
         } catch (err) {
           console.warn("No thumbnails:", err);
           failed = true;
           queue.clear();
           break;
         }
+        const tries = (attempts.get(key) || 0) + 1;
+        attempts.set(key, tries);
+        if (isBlank() && tries < 4) {
+          queue.set(key, imgs);
+          waiting++;
+          continue;
+        }
+        cache2.set(key, url);
         for (const img of imgs) if (img.dataset.th === key) img.src = cache2.get(key);
         if (performance.now() - t > 8) break;
       }
@@ -5249,13 +5432,27 @@
         for (const c of comp) seen.add(c);
         if (comp.size > best.length) best = [...comp];
       }
-      const cells = best.filter((k) => k >= 0 && world.cells.get(k)?.m !== "thatch").map(unK);
-      const roof = roofOverCells(cells, CELL, { kind, pitch: S.roofPitch || 45 });
+      const solid = best.filter((k) => (k >= 0 ? world.cells.get(k)?.m : world.walls.get(k)?.m) !== "thatch");
+      const b = boundsOf(world, new Set(solid));
+      const thatchY = best.filter((k) => k >= 0 && world.cells.get(k)?.m === "thatch").map((k) => unK(k)[1] * CELL);
+      const roof = b && {
+        kind,
+        x0: b.x0,
+        z0: b.z0,
+        x1: b.x1,
+        z1: b.z1,
+        y: thatchY.length ? Math.min(...thatchY) : b.y1,
+        pitch: S.roofPitch || 45,
+        overhang: 0.3,
+        color: "#c9a75a"
+      };
       if (!roof) {
         toast("Build some walls first");
         return;
       }
-      world.roofs = [roof];
+      const stepped = best.filter((k) => k >= 0 && world.cells.get(k)?.m === "thatch").map(unK);
+      if (stepped.length) world.carve(stepped, { group: "roof" });
+      world.setRoofs([roof], { group: "roof" });
       view.dirty = true;
       ui.pop = null;
       toast(`${kind} roof ${roof.pitch}\xB0 \u2014 smooth prism, one mesh`);
@@ -5263,8 +5460,8 @@
       const items = comfortItems(world);
       if (!items.length) return toast("No comfort items placed \u2014 chair, bed, hearth\u2026");
       items.sort((a, b) => Math.hypot(a.pos.x - cam.t.x, a.pos.z - cam.t.z) - Math.hypot(b.pos.x - cam.t.x, b.pos.z - cam.t.z));
-      const it = items[0], buff = useComfort(world.decorDefs[it.type], 20);
-      toast(`${COMFORT_VERBS[buff.verb]}: ${it.name} \xB7 comfort ${buff.level} \xB7 rested ${buff.restedMinutes} min \xB7 stamina regen \xD7${buff.staminaRegenMul.toFixed(1)}`);
+      const it = items[0], buff = comfortBuff.apply(world.decorDefs[it.type], 20);
+      toast(`${COMFORT_VERBS[buff.verb]}: ${it.name} \xB7 comfort ${buff.level} \xB7 ${comfortBuff.label()}`);
     }, toggleIntegrity = function() {
       view.setIntegrity(!view.integrity);
       if (view.integrity && elec.overlay) elec.setOverlay(false);
@@ -5923,7 +6120,8 @@
           pv.target = pv.snappedTo || null;
         }
         view.ghostDecorAt(pv, S.decor);
-        status(pv.valid ? `${world.decorDefs[S.decor].name} \xB7 cost ${pv.cost}` : pv.reason, !pv.valid);
+        const blockedHint = !pv.valid && S.cut !== "up" && /^Blocked/.test(pv.reason || "") ? `${pv.reason} \u2014 cutaway may be hiding the blocker; K = walls up, or move/rotate (Q/E)` : pv.reason;
+        status(pv.valid ? `${world.decorDefs[S.decor].name} \xB7 cost ${pv.cost}` : blockedHint, !pv.valid);
         return lastPrev = P3;
       }
       if (h.decorId != null) {
@@ -6290,6 +6488,7 @@
       const wasBusy = pawn.busy;
       pawn.update(dt);
       grid2.tick(dt);
+      if (comfortBuff.tick(dt)) toast("Rested buff expired");
       const plan = pawn.plan();
       view.setPlan(plan);
       elec.setPlan(plan);
@@ -6311,7 +6510,7 @@
       elec.update(dt);
       if ((frame.n = (frame.n || 0) + 1) % 30 === 0) {
         const b = $("budget");
-        if (b && world.stats().propCount) b.textContent = `Props ${world.stats().propTris.toLocaleString()} tris \xB7 ${renderer.info.render.calls} draws`;
+        if (b && (world.stats().propCount || comfortBuff.active)) b.textContent = [world.stats().propCount ? `Props ${world.stats().propTris.toLocaleString()} tris \xB7 ${renderer.info.render.calls} draws` : "", comfortBuff.label()].filter(Boolean).join(" \xB7 ");
       }
       renderer.render(scene, camera);
       requestAnimationFrame(frame);
@@ -6658,13 +6857,18 @@
     const row = (a, name, on, key = "") => `<button data-m="${a}"${on == null ? "" : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`;
     const POPS = {
       view: () => row("integ", "Integrity", view.integrity, "I") + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : "") + row("power", "Power", elec.overlay, "U") + row("vines", "Vines", S.vines.on, "V") + row("light", "Lighting panel", S.light),
-      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofClear", "Remove roofs") + row("comfort", "Use nearest comfort item") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
+      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofClear", "Remove roofs") + row("comfort", "Use nearest comfort item") + row("showcase", "Generate showcase building") + row("validate", "Validate building") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
       stats: () => {
         const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-        return `<b>World totals</b><dl>${dl("Blocks", s.cells) + dl("Walls", s.walls) + dl("Pieces", s.pieces) + dl("Decor", s.decor) + dl("Power supply", `${Math.round(pw.s).toLocaleString()} W`) + dl("Power demand", `${Math.round(pw.d).toLocaleString()} W`) + dl("Wire", `${(s.wires + s.wired) * CELL} m`) + dl("Comfort items (use-based)", s.comfortItems) + dl("Resources", "wood 0 \xB7 stone 0 \xB7 iron 0 \xB7 thatch 0")}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join("")}</dl>`;
+        return `<b>World totals</b><dl>${dl("Blocks", s.cells) + dl("Walls", s.walls) + dl("Pieces", s.pieces) + dl("Decor", s.decor) + dl("Power supply", `${Math.round(pw.s).toLocaleString()} W`) + dl("Power demand", `${Math.round(pw.d).toLocaleString()} W`) + dl("Wire", `${(s.wires + s.wired) * CELL} m`) + dl("Comfort items (use-based)", s.comfortItems) + dl("Resource cost", "wood 0 \xB7 stone 0 \xB7 iron 0 \xB7 thatch 0") + dl("Stockpile", `wood ${s.stockpile.wood} \xB7 stone ${s.stockpile.stone} \xB7 iron ${s.stockpile.iron} \xB7 thatch ${s.stockpile.thatch}`)}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join("")}</dl>`;
+      },
+      validate: () => {
+        const v = validateBuilding(world), li = (t, c) => `<dt style="color:${c}">${c === "var(--bad)" ? "\u2715" : "\u26A0"}</dt><dd>${esc(t)}</dd>`;
+        return `<b>Validate building</b><dl>${dl2("Structures", v.stats.components) + dl2("Prop tris", v.stats.propTris.toLocaleString()) + dl2("Draws (est.)", v.stats.draws) + dl2("Roofs", v.stats.roofs) + dl2("Comfort items", v.stats.comfortItems)}</dl>` + (v.issues.length || v.warnings.length ? `<hr><dl>${v.issues.map((t) => li(t, "var(--bad)")).join("") + v.warnings.map((t) => li(t, "#e8b34b")).join("")}</dl>` : "<hr><p>All checks pass.</p>");
       },
       keys: () => `<b>Shortcuts</b><dl class="keys">${SHORTCUTS.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`
     };
+    const dl2 = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
     const powerTotals = () => grid2.nets.reduce((a, n) => n.devices.length ? { s: a.s + n.supply, d: a.d + n.demand } : a, { s: 0, d: 0 });
     const MENU = {
       integ: toggleIntegrity,
@@ -6695,16 +6899,29 @@
         toast(`Roof pitch ${S.roofPitch}\xB0`);
       },
       roofClear: () => {
-        world.roofs = [];
+        world.setRoofs([]);
         view.dirty = true;
         ui.pop = null;
-        toast("Roofs removed");
+        toast("Roofs removed (undoable)");
       },
       comfort: () => {
         ui.pop = null;
         useNearestComfort();
+      },
+      validate: () => {
+        ui.pop = "validate";
+      },
+      showcase: () => {
+        ui.pop = null;
+        const c = buildShowcase(world);
+        view.dirty = true;
+        view.decorDirty = true;
+        cam.t.set(c.x, 1.2, c.z);
+        renderStats();
+        toast("Showcase cottage: smooth roof, dungeon props, comfort items");
       }
     };
+    const comfortBuff = new ComfortBuff();
     $("pop").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-m]");
       if (b) {

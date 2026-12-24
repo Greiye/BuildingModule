@@ -10,7 +10,9 @@
        "vines": 1,                               // how overgrown (0 none, 1 normal, 2 heavy; omit: 1), see core/Vines.js
        "world": { ...BuildWorld.serialize({ terrain: false }) },  // format "build-world", version 3
        "power": { ... },                         // optional circuit table, see core/PowerRuntime.js
-       "fittings": { colors, parts, solids }     // optional baked furniture, see adapters/three/bakeFittings.js
+       "fittings": { colors, parts, solids },    // optional baked furniture, see adapters/three/bakeFittings.js
+       "roofs": [ { kind, x0..z1, y, pitch } ],  // optional smooth prism roofs (also in world.roofs)
+       "decorDefs": { type: def }               // optional embedded defs for decor used (props incl.)
      }
    The game centres the footprint, puts the lowest point at ground level and turns the front to face
    the street, so the structure can sit anywhere in the sandbox. */
@@ -74,6 +76,8 @@ export function extractStructure(world, keys = null) {
     for (const d of full.decor) if (!decorIds.has(d.id) && hosted(d)) { decorIds.add(d.id); more = true; }
   }
   full.decor = full.decor.filter((d) => decorIds.has(d.id));
+  // roofs overlapping the extracted structure come along (pitch included)
+  if (full.roofs) { full.roofs = b ? full.roofs.filter((r) => r.x1 >= b.x0 - 1 && r.x0 <= b.x1 + 1 && r.z1 >= b.z0 - 1 && r.z0 <= b.z1 + 1) : []; if (!full.roofs.length) delete full.roofs; }
   full.markers = b ? (full.markers || []).filter((m) => inside(b, m, 1)) : [];
   // wiring: cable in kept blocks / walls, surface wire on kept hosts or on the ground near the building
   if (full.wired) full.wired = full.wired.filter((it) => keep.has(keyOf(it)));
@@ -156,6 +160,17 @@ export function decorSolids(save, defs = DECOR) {
   return out;
 }
 
+/** Decor defs actually used by a save, embedded so game readers never mirror the
+    sandbox catalog (model/fp/h/comfort/tris travel with the building). */
+export function usedDecorDefs(save, defs = DECOR) {
+  const out = {}, FIELDS = ['name', 'rule', 'fp', 'h', 'surface', 'flat', 'price', 'glow', 'comfort', 'use', 'model', 'scale', 'tris', 'atlas', 'pack', 'group', 'resources'];
+  for (const d of save.decor || []) {
+    const def = defs[d.type]; if (!def || out[d.type]) continue;
+    out[d.type] = Object.fromEntries(FIELDS.filter(f => def[f] !== undefined).map(f => [f, def[f]]));
+  }
+  return out;
+}
+
 /** Build the building file. Throws when there is nothing to export or an option is out of range. */
 export function toBuildingFile(world, { name, districts = null, front = null, weight = 1, vines = null, keys = null, fittings = null } = {}) {
   const save = extractStructure(world, keys);
@@ -174,7 +189,8 @@ export function toBuildingFile(world, { name, districts = null, front = null, we
   const power = world.power ? world.power.circuits(save.decor.map((d) => d.id)) : null;
   // furniture baked to primitives by the renderer adapter: fittings(decorIds) → { colors, parts } | null
   const fit = fittings && save.decor.length ? fittings(save.decor.map((d) => d.id)) : null;
-  return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...(ds ? { districts: ds } : {}), front: f, weight: wt, ...(vn != null ? { vines: vn } : {}), world: save, ...(power?.devices.length ? { power } : {}), ...(fit ? { fittings: { ...fit, solids: decorSolids(save) } } : {}) };
+  const decorDefs = usedDecorDefs(save, world.decorDefs);
+  return { format: BUILDING_FORMAT, version: BUILDING_VERSION, name: nm, ...(ds ? { districts: ds } : {}), front: f, weight: wt, ...(vn != null ? { vines: vn } : {}), world: save, ...(power?.devices.length ? { power } : {}), ...(save.roofs?.length ? { roofs: save.roofs } : {}), ...(Object.keys(decorDefs).length ? { decorDefs } : {}), ...(fit ? { fittings: { ...fit, solids: decorSolids(save, world.decorDefs) } } : {}) };
 }
 
 /** File name for a building: "Burgh tenement" → "burgh-tenement.building.json". */

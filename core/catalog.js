@@ -179,3 +179,13 @@ export function pieceCost(def, mat) { return Math.ceil(def.cost * 2 * mat.price)
 // Fill in per-def `resources: { wood: n, stone: n, ... }` later; totals/UI already read it.
 export const RESOURCE_TYPES = ['wood', 'stone', 'iron', 'thatch'];
 export const resourceCost = def => Object.fromEntries(RESOURCE_TYPES.map(r => [r, def?.resources?.[r] || 0]));
+
+export const emptyStockpile = () => Object.fromEntries(RESOURCE_TYPES.map(r => [r, 0]));
+/** Can `stockpile` pay `cost` (a resourceCost-shaped object)? Zero costs always pass. */
+export const canAfford = (cost, stockpile = {}) => RESOURCE_TYPES.every(r => (stockpile[r] || 0) >= (cost?.[r] || 0));
+/** Deduct cost from stockpile in place; returns false (no deduction) when unaffordable. */
+export function spendResources(cost, stockpile) {
+  if (!canAfford(cost, stockpile)) return false;
+  for (const r of RESOURCE_TYPES) stockpile[r] = (stockpile[r] || 0) - (cost?.[r] || 0);
+  return true;
+}

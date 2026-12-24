@@ -1,13 +1,15 @@
 /* Sandbox entry. Bundled to dist/app.js (npm run build) so index.html also works when opened as a file. */
 import { BuildWorld, CELL, K, keyOf, unK, supportColor, LAYERS, DECOR as BASE_DECOR } from '../core/BuildWorld.js';
 import { roofOverCells, ROOF_PITCHES } from '../core/roof.js';
-import { comfortItems, useComfort, COMFORT_VERBS } from '../core/comfort.js';
+import { comfortItems, ComfortBuff, COMFORT_VERBS } from '../core/comfort.js';
+import { validateBuilding } from '../core/validate.js';
 import { withDungeonProps } from '../core/props.js';
 import { PawnBuilder } from '../core/PawnBuilder.js';
 import { PlayerController } from '../core/PlayerController.js';
 import { ThreeBuildAdapter } from '../adapters/three/ThreeBuildAdapter.js';
 import { ThreePawn } from '../adapters/three/ThreePawn.js';
 import { buildSeed } from '../demo/seed.js';
+import { buildShowcase } from '../demo/showcase.js';
 import { buildParkourYard } from '../demo/parkour.js';
 import { DayNight } from '../adapters/three/DayNight.js';
 import { PowerGrid } from '../core/Electric.js';
@@ -188,21 +190,29 @@ const SHORTCUTS = [['1 to 9, 0, −, =, L', 'tools'], ['/', 'search the catalog'
 const row = (a, name, on, key = '') => `<button data-m="${a}"${on == null ? '' : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
 const POPS = {
   view: () => row('integ', 'Integrity', view.integrity, 'I') + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : '') + row('power', 'Power', elec.overlay, 'U') + row('vines', 'Vines', S.vines.on, 'V') + row('light', 'Lighting panel', S.light),
-  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
+  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + row('showcase', 'Generate showcase building') + row('validate', 'Validate building') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
   stats: () => {
     const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-    return `<b>World totals</b><dl>${dl('Blocks', s.cells) + dl('Walls', s.walls) + dl('Pieces', s.pieces) + dl('Decor', s.decor) + dl('Power supply', `${Math.round(pw.s).toLocaleString()} W`) + dl('Power demand', `${Math.round(pw.d).toLocaleString()} W`) + dl('Wire', `${(s.wires + s.wired) * CELL} m`) + dl('Comfort items (use-based)', s.comfortItems) + dl('Resources', 'wood 0 · stone 0 · iron 0 · thatch 0')}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join('')}</dl>`;
+    return `<b>World totals</b><dl>${dl('Blocks', s.cells) + dl('Walls', s.walls) + dl('Pieces', s.pieces) + dl('Decor', s.decor) + dl('Power supply', `${Math.round(pw.s).toLocaleString()} W`) + dl('Power demand', `${Math.round(pw.d).toLocaleString()} W`) + dl('Wire', `${(s.wires + s.wired) * CELL} m`) + dl('Comfort items (use-based)', s.comfortItems) + dl('Resource cost', 'wood 0 · stone 0 · iron 0 · thatch 0') + dl('Stockpile', `wood ${s.stockpile.wood} · stone ${s.stockpile.stone} · iron ${s.stockpile.iron} · thatch ${s.stockpile.thatch}`)}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join('')}</dl>`;
+  },
+  validate: () => {
+    const v = validateBuilding(world), li = (t, c) => `<dt style="color:${c}">${c === 'var(--bad)' ? '✕' : '⚠'}</dt><dd>${esc(t)}</dd>`;
+    return `<b>Validate building</b><dl>${dl2('Structures', v.stats.components) + dl2('Prop tris', v.stats.propTris.toLocaleString()) + dl2('Draws (est.)', v.stats.draws) + dl2('Roofs', v.stats.roofs) + dl2('Comfort items', v.stats.comfortItems)}</dl>`
+      + (v.issues.length || v.warnings.length ? `<hr><dl>${v.issues.map(t => li(t, 'var(--bad)')).join('') + v.warnings.map(t => li(t, '#e8b34b')).join('')}</dl>` : '<hr><p>All checks pass.</p>');
   },
   keys: () => `<b>Shortcuts</b><dl class="keys">${SHORTCUTS.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`,
 };
+const dl2 = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
 const powerTotals = () => grid.nets.reduce((a, n) => (n.devices.length ? { s: a.s + n.supply, d: a.d + n.demand } : a), { s: 0, d: 0 });
 const MENU = {
   integ: toggleIntegrity, power: togglePower, vines: toggleVines, light: () => { S.light = !S.light; ui.pop = null; renderLight(); },
   load: () => { ui.pop = null; load(); }, reset: () => resetClick(), yard: () => yardClick(), stats: () => { ui.pop = 'stats'; }, keys: () => { ui.pop = 'keys'; },
   roofGable: () => addRoof('gable'), roofHip: () => addRoof('hip'),
   roofPitch: () => { const i = ROOF_PITCHES.indexOf(S.roofPitch || 45); S.roofPitch = ROOF_PITCHES[(i + 1) % ROOF_PITCHES.length]; toast(`Roof pitch ${S.roofPitch}°`); },
-  roofClear: () => { world.roofs = []; view.dirty = true; ui.pop = null; toast('Roofs removed'); },
+  roofClear: () => { world.setRoofs([]); view.dirty = true; ui.pop = null; toast('Roofs removed (undoable)'); },
   comfort: () => { ui.pop = null; useNearestComfort(); },
+  validate: () => { ui.pop = 'validate'; },
+  showcase: () => { ui.pop = null; const c = buildShowcase(world); view.dirty = true; view.decorDirty = true; cam.t.set(c.x, 1.2, c.z); renderStats(); toast('Showcase cottage: smooth roof, dungeon props, comfort items'); },
 };
 function addRoof(kind) {
   // Roof the largest connected structure only (not the whole world incl. parkour beams),
@@ -214,18 +224,27 @@ function addRoof(kind) {
     for (const c of comp) seen.add(c);
     if (comp.size > best.length) best = [...comp];
   }
-  const cells = best.filter(k => k >= 0 && world.cells.get(k)?.m !== 'thatch').map(unK);
-  const roof = roofOverCells(cells, CELL, { kind, pitch: S.roofPitch || 45 });
+  // Footprint from non-thatch nodes (cells + edge walls); eave height = where the old
+  // thatch roof starts, else the top of the walls. (Cells alone are just the floor slab.)
+  const solid = best.filter(k => (k >= 0 ? world.cells.get(k)?.m : world.walls.get(k)?.m) !== 'thatch');
+  const b = boundsOf(world, new Set(solid));
+  const thatchY = best.filter(k => k >= 0 && world.cells.get(k)?.m === 'thatch').map(k => unK(k)[1] * CELL);
+  const roof = b && { kind, x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1,
+    y: thatchY.length ? Math.min(...thatchY) : b.y1, pitch: S.roofPitch || 45, overhang: 0.3, color: '#c9a75a' };
   if (!roof) { toast('Build some walls first'); return; }
-  world.roofs = [roof]; view.dirty = true; ui.pop = null;
+  // Remove the stepped thatch blocks the smooth prism replaces (undoable via carve).
+  const stepped = best.filter(k => k >= 0 && world.cells.get(k)?.m === 'thatch').map(unK);
+  if (stepped.length) world.carve(stepped, { group: 'roof' });
+  world.setRoofs([roof], { group: 'roof' }); view.dirty = true; ui.pop = null;
   toast(`${kind} roof ${roof.pitch}° — smooth prism, one mesh`);
 }
+const comfortBuff = new ComfortBuff();
 function useNearestComfort() {
   const items = comfortItems(world);
   if (!items.length) return toast('No comfort items placed — chair, bed, hearth…');
   items.sort((a, b) => Math.hypot(a.pos.x - cam.t.x, a.pos.z - cam.t.z) - Math.hypot(b.pos.x - cam.t.x, b.pos.z - cam.t.z));
-  const it = items[0], buff = useComfort(world.decorDefs[it.type], 20);
-  toast(`${COMFORT_VERBS[buff.verb]}: ${it.name} · comfort ${buff.level} · rested ${buff.restedMinutes} min · stamina regen ×${buff.staminaRegenMul.toFixed(1)}`);
+  const it = items[0], buff = comfortBuff.apply(world.decorDefs[it.type], 20);
+  toast(`${COMFORT_VERBS[buff.verb]}: ${it.name} · comfort ${buff.level} · ${comfortBuff.label()}`);
 }
 function toggleIntegrity() { view.setIntegrity(!view.integrity); if (view.integrity && elec.overlay) elec.setOverlay(false); renderUI(); }
 function renderPop() {
@@ -672,7 +691,9 @@ function preview(x, y) {
     if (!pv.pos && !pv.valid) { status(pv.reason, true); return lastPrev = P; }
     if (pv?.pos) { pv.near = world.snapPointsNear(pv.pos, 1.2); pv.snapMode = 'auto'; pv.target = pv.snappedTo || null; }
     view.ghostDecorAt(pv, S.decor);
-    status(pv.valid ? `${world.decorDefs[S.decor].name} · cost ${pv.cost}` : pv.reason, !pv.valid);
+    const blockedHint = !pv.valid && S.cut !== 'up' && /^Blocked/.test(pv.reason || '')
+      ? `${pv.reason} — cutaway may be hiding the blocker; K = walls up, or move/rotate (Q/E)` : pv.reason;
+    status(pv.valid ? `${world.decorDefs[S.decor].name} · cost ${pv.cost}` : blockedHint, !pv.valid);
     return lastPrev = P;
   }
   if (h.decorId != null) {
@@ -967,6 +988,7 @@ function frame(now) {
   const wasBusy = pawn.busy;
   pawn.update(dt);
   grid.tick(dt);
+  if (comfortBuff.tick(dt)) toast('Rested buff expired');
   const plan = pawn.plan(); view.setPlan(plan); elec.setPlan(plan);
   pawnView.update(pawn, plan.active ? pawn._target(plan.active) : null, S.pawn || pawn.busy);
   if (pawn.busy) { const j = pawn.jobs[0]; statusPawn(`Pawn · ${j.label} ${j.total - j.todo.length}/${j.total}${pawn.jobs.length > 1 ? ` · ${pawn.jobs.length - 1} more queued` : ''} · ${pawn.state === 'walk' ? 'walking' : 'building'}`); }
@@ -975,7 +997,7 @@ function frame(now) {
   if (S.light) { $('lt-clock').textContent = `${DayNight.fmt(rig.o.time)} · ${day > 0.6 ? 'day' : day > 0.15 ? 'twilight' : 'night'}`; if (rig.o.cycle) $('lt-time').value = rig.o.time; }
   grid.setSun(day);
   view.update(dt, camera.position); elec.update(dt);
-  if ((frame.n = (frame.n || 0) + 1) % 30 === 0) { const b = $('budget'); if (b && world.stats().propCount) b.textContent = `Props ${world.stats().propTris.toLocaleString()} tris · ${renderer.info.render.calls} draws`; }
+  if ((frame.n = (frame.n || 0) + 1) % 30 === 0) { const b = $('budget'); if (b && (world.stats().propCount || comfortBuff.active)) b.textContent = [world.stats().propCount ? `Props ${world.stats().propTris.toLocaleString()} tris · ${renderer.info.render.calls} draws` : '', comfortBuff.label()].filter(Boolean).join(' · '); }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

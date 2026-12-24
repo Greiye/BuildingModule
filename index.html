@@ -55,18 +55,19 @@ kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line)
 #pad i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;background:rgba(95,224,204,.55)}
 #jumpBtn{min-width:76px;min-height:76px;border-radius:50%;justify-content:center}
 /* top bar and menus. On ultrawide windows everything stays within the middle 2200 px */
-.top{top:calc(env(safe-area-inset-top,0px) + 12px);left:var(--side-l);right:var(--side-r);display:flex;gap:8px;justify-content:space-between;align-items:flex-start}
+.top{top:calc(env(safe-area-inset-top,0px) + 12px);left:var(--side-l);right:var(--side-r);display:flex;gap:8px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;max-width:100%}
+.bar{max-width:100%;flex-wrap:wrap}
 .bar{display:flex;align-items:center;gap:4px;padding:5px;flex:none}
 .bar #exportBtn{gap:4px}.bar button:has(svg){width:40px;padding:0;justify-content:center}.bar button:not([aria-pressed=true]):not(:hover):not([aria-expanded=true]){background:none}
 .bar button[hidden]{display:none}
 .bar .sep{width:1px;height:24px;margin:0 4px;background:var(--line)}
 svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .cost{padding:0 10px;color:var(--dim);white-space:nowrap}.cost b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
-#pop{right:var(--side-r);top:calc(var(--top-h) + 8px);z-index:5;width:260px;max-height:calc(100vh - var(--top-h) - 24px);max-height:calc(100dvh - var(--top-h) - 24px);overflow:auto;display:grid;gap:4px}
+#pop{right:var(--side-r);top:calc(var(--top-h) + 8px);z-index:5;width:min(320px,calc(100vw - 16px));max-height:calc(100vh - var(--top-h) - 24px);max-height:calc(100dvh - var(--top-h) - 24px);overflow:auto;display:grid;gap:4px}
 #pop.left{right:auto;left:var(--side-l)}#pop[hidden]{display:none}
 #pop button{width:100%;justify-content:space-between}#pop button:not([aria-pressed=true]):not(:hover){background:none}
 #pop hr{width:100%;border:0;border-top:1px solid var(--line);margin:4px 0}
-#pop dl{margin:0;display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:13px;color:var(--dim)}#pop dd{margin:0;color:var(--ink);font-variant-numeric:tabular-nums}
+#pop dl{margin:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;font-size:13px;color:var(--dim)}#pop dt{overflow-wrap:anywhere}#pop dd{margin:0;color:var(--ink);font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}
 #pop dl.keys{grid-template-columns:auto 1fr}#pop dl.keys dt{color:var(--ink);font-weight:600}#pop dl.keys dd{color:var(--dim)}
 #pop:has(dl.keys){width:340px;max-width:calc(100vw - 32px)}#pop .legend{padding:2px 12px 6px;color:var(--dim)}
 /* catalog */
@@ -98,7 +99,7 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 @media(max-width:1000px){#cats button{flex-direction:column;gap:1px;font-size:11px;padding:3px 7px;min-height:44px}#cats svg{width:20px;height:20px}#q{width:110px}}
 @media(max-width:1000px),(max-height:700px){.cat-b{height:auto}#tiles{display:flex;overflow-x:auto;scrollbar-width:none}.tile{width:84px;flex:none}#opts{overflow-y:auto;max-height:86px}}
 /* phones: thumbs reach the catalog; the bars above lose their extras */
-@media(max-width:700px){:root{--side-l:8px;--side-r:8px}.wide{display:none}.cost{padding:0 6px;font-size:13px}#status{font-size:13px}.dock{padding:0 8px calc(env(safe-area-inset-bottom,0px) + 8px)}
+@media(max-width:700px){:root{--side-l:8px;--side-r:8px}.wide{display:none}#budget{display:none}.bar button{padding:0 8px}.cost{padding:0 6px;font-size:13px}#status{font-size:13px}.dock{padding:0 8px calc(env(safe-area-inset-bottom,0px) + 8px)}
 #export,#light{left:8px;width:auto}#export.picking>:not(.lh):not(.presets:nth-child(2)){display:none}}
 @media(max-width:700px) and (min-height:561px){.top{flex-wrap:wrap}.cat-h{flex-wrap:wrap;gap:6px}#cats{width:100%;justify-content:space-between}#cats button{flex:1;padding:3px 0;justify-content:center}
 #tabs{border:0;padding:0}.cat-b{flex-direction:column;gap:8px}#opts{width:100%;max-height:none;flex-flow:row nowrap;gap:14px;overflow-x:auto;border:0;padding:0 0 1px}.opt{flex:none}.opt select{width:auto}.seg button{padding:0 9px}#gseed{width:92px}.sws{flex-wrap:nowrap}}

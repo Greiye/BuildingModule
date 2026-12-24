@@ -3,7 +3,7 @@
 import { CELL } from '../core/BuildWorld.js';
 
 export function makeThumbs({ THREE, view, world, size = 128 }) {
-  const cache = new Map(), queue = new Map();
+  const cache = new Map(), queue = new Map(), attempts = new Map();
   let gl = null, failed = false, busy = false;
   const setup = () => {
     const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
@@ -34,9 +34,19 @@ export function makeThumbs({ THREE, view, world, size = 128 }) {
     for (let i = 0; i < 8; i++) { v.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(cam.matrixWorldInverse); r = Math.max(r, Math.abs(v.x), Math.abs(v.y)); }
     r *= 1.06; Object.assign(cam, { left: -r, right: r, top: r, bottom: -r }); cam.updateProjectionMatrix();
     renderer.render(scene, cam); scene.remove(m);
-    m.traverse(o => { o.geometry?.dispose(); if (o.material?.userData.elecGlow) o.material.dispose(); });
+    // Never dispose geometry here: prop clones share it with the live scene, and
+    // disposing caused intermittent blank thumbnails (and scene re-uploads).
+    m.traverse(o => { if (o.material?.userData.elecGlow) o.material.dispose(); });
     g.clearRect(0, 0, size, size); g.drawImage(renderer.domElement, 0, 0);
     return out.toDataURL();
+  }
+  // A drawn thumb that is fully transparent is a blank (model/atlas not ready): retry.
+  function isBlank() {
+    try {
+      const { g } = gl, d = g.getImageData(0, 0, size, size).data;
+      for (let i = 3; i < d.length; i += 16) if (d[i] > 8) return false;
+      return true;
+    } catch { return false; }
   }
   function work() {
     const t = performance.now();
@@ -47,7 +57,11 @@ export function makeThumbs({ THREE, view, world, size = 128 }) {
       const [kind, id] = key.split(':');
       if (kind === 'decor' && view.propReady && !view.propReady(id)) { view.makeDecor(id); waiting++; continue; }
       queue.delete(key);
-      try { cache.set(key, draw(key)); } catch (err) { console.warn('No thumbnails:', err); failed = true; queue.clear(); break; }
+      let url;
+      try { url = draw(key); } catch (err) { console.warn('No thumbnails:', err); failed = true; queue.clear(); break; }
+      const tries = (attempts.get(key) || 0) + 1; attempts.set(key, tries);
+      if (isBlank() && tries < 4) { queue.set(key, imgs); waiting++; continue; }   // redraw shortly
+      cache.set(key, url);
       for (const img of imgs) if (img.dataset.th === key) img.src = cache.get(key);
       if (performance.now() - t > 8) break;
     }
