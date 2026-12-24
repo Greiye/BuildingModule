@@ -263,3 +263,26 @@ load in the sandbox, props fall back to a warm tint instead of white.
 Comfort buffs are timed state (`ComfortBuff` in `core/comfort.js`: apply/tick/expire,
 remaining shown in the top bar). Resource stockpiles exist (`canAfford`/`spendResources`,
 World totals) with all costs still zero.
+
+## Cheap-fit mechanics (Sims camera, blueprints, zoop, rooms, tiers)
+
+Efficiency rule: no unique geometry per placement, no per-piece simulation ticks.
+
+- **Sims camera**: right-drag orbit with inertia, middle-drag pan, wheel zoom-to-cursor,
+  K walls up/cutaway/down, PgUp/PgDn floor selector (hides upper storeys, visibility
+  only, roofs included), B snap-to-building / bookmark, Shift+B save bookmark.
+- **Blueprints** (`core/blueprint.js`): Menu → Copy blueprint (click a building),
+  Stamp blueprint (click ground, Q/E rotates 90° steps), download/import JSON,
+  persisted in localStorage. Record is the existing save subset normalised to origin;
+  stamping reuses catalog geometry, one undo step, blocked parts skipped+counted.
+- **Eyedropper everywhere**: T / middle-click copies material, paint, decor, piece,
+  wire — and smooth-roof kind+pitch.
+- **Zoop**: Alt-drag with Decorate/Piece drags a spaced row (footprint spacing,
+  count in status), release places all valid, one undo step.
+- **Room recipes** (`core/rooms.js`): bedroom (bed+light), dining (table+chair),
+  lounge (hearth+chair), study (bookshelf+chair), workshop (workbench). Data-only,
+  evaluated on placement/validation, shown in Validate + completion toast.
+  Dungeon props count as base furniture.
+- **Tier upgrade** (`core/tiers.js`): Y or Menu → Upgrade structure tier upgrades the
+  hovered structure one tier in place (thatch→wood→core→stone→marble→iron,
+  plaster→brick→stone), same geometry, resource cost zero, undoable.

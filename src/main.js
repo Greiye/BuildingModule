@@ -3,6 +3,10 @@ import { BuildWorld, CELL, K, keyOf, unK, supportColor, LAYERS, DECOR as BASE_DE
 import { roofOverCells, ROOF_PITCHES } from '../core/roof.js';
 import { comfortItems, ComfortBuff, COMFORT_VERBS } from '../core/comfort.js';
 import { validateBuilding } from '../core/validate.js';
+import { makeBlueprint, stampBlueprint, blueprintFootprint } from '../core/blueprint.js';
+import { detectRooms, roomSummary } from '../core/rooms.js';
+import { upgradeTier } from '../core/tiers.js';
+import { zoomTarget, inertiaStep, clampPitch, clampDist } from '../core/camera.js';
 import { withDungeonProps } from '../core/props.js';
 import { PawnBuilder } from '../core/PawnBuilder.js';
 import { PlayerController } from '../core/PlayerController.js';
@@ -72,7 +76,7 @@ const S = { tool: 'room', mat: 'plaster', stamp: 'b1', decor: 'table', piece: 'f
   el: { mode: 'wire', dev: 'walllamp' },
   terr: { op: 'raise', layer: 1, size: 3, strength: 0.5 }, pawn: false, pawnSpeed: 1, fp: false, snap: 'auto', corner: 0,
   gen: { theme: 'tenement', size: [16, 12], floors: 1, seed: (Math.random() * 1e6) | 0, markers: true },
-  vines: { on: true, level: 1, seed: 1 } };
+  vines: { on: true, level: 1, seed: 1 }, floor: null, zoop: false };
 const GEN_SIZES = [[12, 10], [16, 12], [20, 16]];
 const SNAPS = [['auto', 'Auto snap'], ['point', 'Ghost corner'], ['grid', 'Grid'], ['free', 'Free']];
 const player = new PlayerController(world, { pos: { x: 3, y: 0, z: 7 } });
@@ -86,6 +90,10 @@ const held = new THREE.Group();
   held.position.set(0.36, -0.34, -0.75); held.rotation.set(0.35, 0.2, -0.35); held.scale.setScalar(0.85); held.visible = false; camera.add(held); }
 const rig = new DayNight({ THREE, scene, renderer, sun, hemi });
 const cam = { t: new THREE.Vector3(6, 1.2, 3), yaw: 0.62, pitch: 0.55, dist: 21 };
+const camVel = { yaw: 0, pitch: 0, dist: 0 };   // Sims-camera inertia
+let camBookmark = null;
+const BP = { data: null, pick: false, stamp: false, rot: 0 };
+try { BP.data = JSON.parse(localStorage.getItem('building-blueprint') || 'null'); } catch {}
 
 // ---------- UI ----------
 let toastT;
@@ -186,18 +194,20 @@ $('fold').onclick = () => { ui.fold = !ui.fold; renderUI(); };
 
 // ---------- top bar and its menus ----------
 const SHORTCUTS = [['1 to 9, 0, −, =, L', 'tools'], ['/', 'search the catalog'], ['Q, E', 'rotate'], ['T or middle-click', 'copy a part'], ['Delete', 'remove the part under the cursor'], ['G', 'next material'], ['Tab, Z, X', 'snap mode and corner (pieces)'], ['Shift', 'free placement, paint a whole surface, dig'], ['Ctrl-drag', 'erase walls or wire'], ['Ctrl+Z, Ctrl+Y', 'undo, redo'],
-  ['Right-drag, wheel', 'look around, zoom'], ['W A S D, Space, C', 'move, up, down'], ['K', 'walls up, cutaway, down'], ['I', 'integrity view'], ['U', 'power view'], ['V', 'vines'], ['R', 'use a switch or device'], ['F', 'first person'], ['P', 'pawn build']];
+  ['Right-drag, wheel', 'orbit, zoom to cursor'], ['Middle-drag', 'pan (click copies)'], ['PgUp / PgDn', 'floor up / down'], ['B / Shift+B', 'snap to building / bookmark'], ['Alt-drag', 'zoop: row of decor/pieces'], ['Y', 'upgrade structure tier'], ['W A S D, Space, C', 'move, up, down'], ['K', 'walls up, cutaway, down'], ['I', 'integrity view'], ['U', 'power view'], ['V', 'vines'], ['R', 'use a switch or device'], ['F', 'first person'], ['P', 'pawn build']];
 const row = (a, name, on, key = '') => `<button data-m="${a}"${on == null ? '' : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
 const POPS = {
   view: () => row('integ', 'Integrity', view.integrity, 'I') + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : '') + row('power', 'Power', elec.overlay, 'U') + row('vines', 'Vines', S.vines.on, 'V') + row('light', 'Lighting panel', S.light),
-  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + row('showcase', 'Generate showcase building') + row('validate', 'Validate building') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
+  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + row('showcase', 'Generate showcase building') + row('validate', 'Validate building') + '<hr>'
+    + row('bpCopy', 'Copy blueprint (click building)') + row('bpStamp', BP.data ? `Stamp blueprint: ${esc(BP.data.name)}` : 'Stamp blueprint (copy one first)') + row('bpRotate', `Blueprint rotation ${BP.rot * 90}°`) + row('bpDownload', 'Download blueprint JSON') + row('bpImport', 'Import blueprint JSON')
+    + row('upgrade', 'Upgrade structure tier (Y)') + row('floorUp', `Floor: ${S.floor == null ? 'all' : S.floor + 1} (PgUp/PgDn)`) + row('snapCam', 'Snap camera to building (B)') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
   stats: () => {
     const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
     return `<b>World totals</b><dl>${dl('Blocks', s.cells) + dl('Walls', s.walls) + dl('Pieces', s.pieces) + dl('Decor', s.decor) + dl('Power supply', `${Math.round(pw.s).toLocaleString()} W`) + dl('Power demand', `${Math.round(pw.d).toLocaleString()} W`) + dl('Wire', `${(s.wires + s.wired) * CELL} m`) + dl('Comfort items (use-based)', s.comfortItems) + dl('Resource cost', 'wood 0 · stone 0 · iron 0 · thatch 0') + dl('Stockpile', `wood ${s.stockpile.wood} · stone ${s.stockpile.stone} · iron ${s.stockpile.iron} · thatch ${s.stockpile.thatch}`)}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join('')}</dl>`;
   },
   validate: () => {
     const v = validateBuilding(world), li = (t, c) => `<dt style="color:${c}">${c === 'var(--bad)' ? '✕' : '⚠'}</dt><dd>${esc(t)}</dd>`;
-    return `<b>Validate building</b><dl>${dl2('Structures', v.stats.components) + dl2('Prop tris', v.stats.propTris.toLocaleString()) + dl2('Draws (est.)', v.stats.draws) + dl2('Roofs', v.stats.roofs) + dl2('Comfort items', v.stats.comfortItems)}</dl>`
+    return `<b>Validate building</b><dl>${dl2('Structures', v.stats.components) + dl2('Prop tris', v.stats.propTris.toLocaleString()) + dl2('Draws (est.)', v.stats.draws) + dl2('Roofs', v.stats.roofs) + dl2('Comfort items', v.stats.comfortItems) + dl2('Rooms', v.rooms.length ? roomSummary(v.rooms) : 'none')}</dl>`
       + (v.issues.length || v.warnings.length ? `<hr><dl>${v.issues.map(t => li(t, 'var(--bad)')).join('') + v.warnings.map(t => li(t, '#e8b34b')).join('')}</dl>` : '<hr><p>All checks pass.</p>');
   },
   keys: () => `<b>Shortcuts</b><dl class="keys">${SHORTCUTS.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`,
@@ -212,6 +222,14 @@ const MENU = {
   roofClear: () => { world.setRoofs([]); view.dirty = true; ui.pop = null; toast('Roofs removed (undoable)'); },
   comfort: () => { ui.pop = null; useNearestComfort(); },
   validate: () => { ui.pop = 'validate'; },
+  bpCopy: () => { ui.pop = null; BP.pick = true; BP.stamp = false; status('Click a building to copy it as a blueprint'); },
+  bpStamp: () => { ui.pop = null; if (!BP.data) return toast('Copy a blueprint first', true); BP.stamp = true; BP.pick = false; status('Click ground to stamp · Q/E rotates · Esc cancels'); },
+  bpRotate: () => { BP.rot = (BP.rot + 1) % 4; },
+  bpDownload: () => { ui.pop = null; downloadBlueprint(); },
+  bpImport: () => { ui.pop = null; importBlueprint(); },
+  upgrade: () => { ui.pop = null; upgradeHovered(); },
+  floorUp: () => cycleFloor(1),
+  snapCam: () => { ui.pop = null; snapCamera(); },
   showcase: () => { ui.pop = null; const c = buildShowcase(world); view.dirty = true; view.decorDirty = true; cam.t.set(c.x, 1.2, c.z); renderStats(); toast('Showcase cottage: smooth roof, dungeon props, comfort items'); },
 };
 function addRoof(kind) {
@@ -245,6 +263,75 @@ function useNearestComfort() {
   items.sort((a, b) => Math.hypot(a.pos.x - cam.t.x, a.pos.z - cam.t.z) - Math.hypot(b.pos.x - cam.t.x, b.pos.z - cam.t.z));
   const it = items[0], buff = comfortBuff.apply(world.decorDefs[it.type], 20);
   toast(`${COMFORT_VERBS[buff.verb]}: ${it.name} · comfort ${buff.level} · ${comfortBuff.label()}`);
+}
+
+// ---------- blueprints / tiers / Sims camera ----------
+function structureKeysAt(h) {
+  let d = h?.decorId != null ? world.decor.get(h.decorId) : null;
+  while (d?.host?.decor != null) d = world.decor.get(d.host.decor);
+  const at = h?.decorId != null ? d?.host?.cells?.[0] : h && !h.ground ? keyOf(h.piece || h.edge || h.cell) : null;
+  return at == null ? null : connectedStructure(world, at);
+}
+function blueprintPickAt(h) {
+  const keys = structureKeysAt(h);
+  if (!keys?.size) return toast('Click a building to copy', true);
+  BP.data = makeBlueprint(world, keys, 'Blueprint ' + new Date().toLocaleTimeString());
+  BP.pick = false;
+  try { localStorage.setItem('building-blueprint', JSON.stringify(BP.data)); } catch {}
+  toast(`Blueprint copied: ${BP.data.size[0]}×${BP.data.size[1]} cells · Menu → Stamp blueprint`);
+}
+function blueprintStampAt(h) {
+  if (!h?.point) return toast('Click ground to stamp', true);
+  const dx = Math.floor(h.point.x / CELL), dz = Math.floor(h.point.z / CELL);
+  const r = stampBlueprint(world, BP.data, { dx, dz, rot: BP.rot });
+  view.dirty = true; view.decorDirty = true; renderUI();
+  toast(`Stamped ${r.cells + r.walls} blocks/walls · ${r.decor} decor · ${r.pieces} pieces${r.skipped ? ` · ${r.skipped} skipped (blocked)` : ''} · undoable`);
+  roomToast();
+}
+function downloadBlueprint() {
+  if (!BP.data) return toast('Copy a blueprint first', true);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(BP.data)], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = 'blueprint.json'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function importBlueprint() {
+  const input = document.createElement('input'); input.type = 'file'; input.accept = '.json,application/json';
+  input.onchange = async () => {
+    try {
+      const data = JSON.parse(await input.files[0].text());
+      if (data.format !== 'building-blueprint') throw new Error('not a blueprint file');
+      BP.data = data; localStorage.setItem('building-blueprint', JSON.stringify(data));
+      toast(`Blueprint imported: ${data.name || 'unnamed'} · Menu → Stamp`);
+    } catch (e) { toast('Import failed: ' + e.message, true); }
+  };
+  input.click();
+}
+function upgradeHovered() {
+  const h = lastPrev?.h, keys = structureKeysAt(h);
+  if (!keys?.size) return toast('Point at a structure to upgrade', true);
+  const r = upgradeTier(world, keys);
+  view.dirty = true; renderUI();
+  toast(r.changed ? `Upgraded ${r.changed} pieces (${Object.entries(r.byPair).map(([k, n]) => `${k} ×${n}`).join(', ')}) · cost 0 · undoable` : 'Already top tier (iron)');
+}
+let lastRoomCount = 0;
+function roomToast() {
+  const rooms = detectRooms(world), total = rooms.reduce((a, r) => a + r.count, 0);
+  if (total > lastRoomCount && rooms.length) toast(`Room complete: ${roomSummary(rooms)}`);
+  lastRoomCount = total;
+}
+function cycleFloor(d) {
+  const levels = [null, 0, 1, 2, 3];
+  S.floor = levels[(levels.indexOf(S.floor) + d + levels.length) % levels.length];
+  view.setFloor(S.floor); lastKey = '';
+  toast(S.floor == null ? 'All floors visible' : `Floor ${S.floor + 1} and below`);
+  renderUI();
+}
+function snapCamera() {
+  const b = boundsOf(world); if (!b) return toast('Nothing built', true);
+  cam.t.set((b.x0 + b.x1) / 2, Math.min(3, (b.y0 + b.y1) / 2), (b.z0 + b.z1) / 2);
+  cam.dist = clampDist(Math.max(b.x1 - b.x0, b.z1 - b.z0) * 1.4 + 6);
+  camVel.yaw = camVel.pitch = camVel.dist = 0;
+  toast('Camera snapped to building');
 }
 function toggleIntegrity() { view.setIntegrity(!view.integrity); if (view.integrity && elec.overlay) elec.setOverlay(false); renderUI(); }
 function renderPop() {
@@ -335,7 +422,7 @@ function useDevice(id) {
   const r = grid.toggle(id); if (r == null) return toast('Nothing to switch on that', true);
   toast(`${world.decorDefs[world.decor.get(id).type].name}: ${r}`); renderStats(); lastKey = '';
 }
-const dragTool = () => !EX.pick && !sampling && (S.tool === 'wall' || S.tool === 'room' || (S.tool === 'electric' && S.el.mode === 'wire'));
+const dragTool = () => !EX.pick && !BP.pick && !BP.stamp && !sampling && (S.tool === 'wall' || S.tool === 'room' || (S.tool === 'electric' && S.el.mode === 'wire') || (mods.alt && (S.tool === 'decor' || S.tool === 'piece')));
 /** Removes the wire in front of the face the user points at, if any. */
 function removeWireAt(h) { const t = h && !h.decorId && target(h); if (t && world.wires.has(K(...t))) { world.removeWires([t]); return true; } return false; }
 /** Removes whatever the user points at: a wire (Electric tool), a decoration, or one block, wall or piece. */
@@ -353,6 +440,11 @@ function setSampling(on) {
     Paint copies only the colour and Replace only the material, so both stay the active tool. */
 function sampleAt(h) {
   if (S.tool === 'electric' && h && h.decorId == null && world.wires.has(K(...target(h)))) { sampling = false; setElMode('wire'); return toast('Copied wire'); }
+  const roofHit = h?.point && (world.roofs || []).find(r => h.point.x >= r.x0 && h.point.x <= r.x1 && h.point.z >= r.z0 && h.point.z <= r.z1 && h.point.y >= r.y - 1);
+  if (roofHit && h.point.y >= roofHit.y - 0.5) {
+    S.roofPitch = roofHit.pitch; sampling = false; renderUI();
+    return toast(`Copied ${roofHit.kind} roof ${roofHit.pitch}° · Menu → ${roofHit.kind === 'hip' ? 'Hip' : 'Gable'} roof`);
+  }
   if (!h || (h.ground && h.decorId == null)) return toast('Point at a part to copy it', true);
   if (h.decorId != null) {
     const d = world.decor.get(h.decorId), def = world.decorDefs[d.type];
@@ -611,7 +703,7 @@ function planeCell(x, y, cy) {
 const faceR = h => (h && h.normal[0] !== 0 ? 1 : 0);
 
 // ---------- tool logic ----------
-let drag = null, sampling = false, lastKey = '', lastPrev = null, mods = { shift: false, ctrl: false };
+let drag = null, sampling = false, lastKey = '', lastPrev = null, mods = { shift: false, ctrl: false, alt: false };
 function flood(start) {
   const s = world.cells.get(K(...start)); if (!s) return [];
   const out = [], seen = new Set([K(...start)]), q = [start];
@@ -628,6 +720,18 @@ function stampAt(h, offset) {
   const at = offset ? target(h) : h.cell;
   return world.stampCells(S.stamp, at, (faceR(h) + S.r) % 4);
 }
+/** Zoop row positions between drag start/end hits, spaced by footprint. */
+function zoopPositions() {
+  if (!drag?.zoop || !drag.endPoint) return [];
+  const a = drag.startPoint, b = drag.endPoint;
+  const spacing = S.tool === 'decor'
+    ? Math.max(...(world.decorDefs[S.decor].fp || [1, 1])) * CELL
+    : Math.max(world.pieceDefs[S.piece].size[0], 0.5);
+  const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
+  const n = Math.min(64, Math.floor(len / spacing) + 1), out = [];
+  for (let i = 0; i < n; i++) out.push({ x: a.x + (len ? dx / len * spacing * i : 0), y: a.y, z: a.z + (len ? dz / len * spacing * i : 0) });
+  return out;
+}
 function preview(x, y) {
   const h = pick(x, y);
   const fine = h && (h.decorId != null || S.tool === 'piece' || S.tool === 'terrain');
@@ -635,6 +739,15 @@ function preview(x, y) {
   if (key === lastKey) return lastPrev;
   lastKey = key;
   if (EX.pick) { view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.cursorAt(null); view.brushAt(null); status(h && !h.ground ? 'Click to pick this building for export' : 'Point at a block, wall or piece of the building', !(h && !h.ground)); return lastPrev = { h }; }
+  if (BP.pick) { view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); status(h && !h.ground ? 'Click to copy this building as a blueprint' : 'Point at a building to copy', !(h && !h.ground)); return lastPrev = { h }; }
+  if (BP.stamp && BP.data) {
+    view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null);
+    if (h?.point) { const f = blueprintFootprint(BP.data, Math.floor(h.point.x / CELL), Math.floor(h.point.z / CELL), BP.rot);
+      view.footprintAt({ x0: f.x0 * CELL, z0: f.z0 * CELL, x1: f.x1 * CELL, z1: f.z1 * CELL, y: 0 }, '#ffd166');
+      status(`Stamp ${BP.data.name} · ${f.x1 - f.x0}×${f.z1 - f.z0} cells · rotated ${BP.rot * 90}° · Q/E rotates`); }
+    else status('Click ground to stamp the blueprint');
+    return lastPrev = { h };
+  }
   view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.cursorAt(null); view.brushAt(null); elec.ghostWires(null);
   if (sampling) {
     const part = h && !h.ground && h.decorId == null && !h.piece;
@@ -644,6 +757,12 @@ function preview(x, y) {
   }
   const P = { h };
   const tl = S.tool, mat = world.mats[S.mat];
+  if (drag?.zoop) {
+    const pts = zoopPositions(); P.zoop = pts;
+    view.ghostCells(pts.map(pt => [Math.floor(pt.x / CELL), Math.floor(pt.y / CELL), Math.floor(pt.z / CELL)]), '#7cf0d0');
+    status(`Zoop: ${pts.length} × ${tl === 'decor' ? world.decorDefs[S.decor].name : world.pieceDefs[S.piece].name} in a row · release to place`);
+    return lastPrev = P;
+  }
   if (tl === 'terrain') {
     if (!h) { status('Point at the ground'); return lastPrev = P; }
     view.brushAt(h.point.x, h.point.z, S.terr.size);
@@ -790,12 +909,14 @@ function generateAt(site) {
   S.gen.seed = (Math.random() * 1e6) | 0;
 }
 function commit(x, y) {
+  if (BP.pick) { blueprintPickAt(pick(x, y)); renderUI(); return; }
+  if (BP.stamp) { blueprintStampAt(pick(x, y)); lastKey = ''; preview(x, y); return; }
   if (EX.pick) { exportPickAt(pick(x, y)); return; }
   if (sampling) { sampleAt(pick(x, y)); return; }
   lastKey = ''; const P = preview(x, y), h = P.h, tl = S.tool;
   if (tl === 'interior') { if (P.site) generateAt(P.site); else toast('Site is not clear', true); renderUI(); lastKey = ''; preview(x, y); return; }
   if (tl === 'electric') { commitElectric(P); renderUI(); lastKey = ''; preview(x, y); return; }
-  if (tl === 'decor') { if (P.pv?.valid) (S.pawn ? pawn.enqueueDecor(P.pv, world.decorDefs[S.decor].name) : world.placeDecor(P.pv)); else if (P.pv) toast(P.pv.reason, true); }
+  if (tl === 'decor') { if (P.pv?.valid) { (S.pawn ? pawn.enqueueDecor(P.pv, world.decorDefs[S.decor].name) : world.placeDecor(P.pv)); roomToast(); } else if (P.pv) toast(P.pv.reason, true); }
   else if (tl === 'piece') { if (P.ppv?.valid) (S.pawn ? pawn.enqueuePiece(P.ppv, world.pieceDefs[S.piece].name) : world.placePiece(P.ppv)); else if (P.ppv) toast(P.ppv.reason, true); }
   else if (tl === 'terrain') return;
   else if (h?.piece && ['carve', 'replace', 'strike', 'repair'].includes(tl)) {
@@ -813,13 +934,18 @@ function commit(x, y) {
   renderUI(); lastKey = ''; preview(x, y);
 }
 function startDrag(x, y) {
-  const h = pick(x, y); if (!h || h.decorId != null) return false;
+  const h = pick(x, y); if (!h) return false;
+  if (mods.alt && (S.tool === 'decor' || S.tool === 'piece') && h.point) {
+    drag = { zoop: true, startPoint: { ...h.point }, endPoint: { ...h.point }, startHit: h }; lastKey = ''; return true;
+  }
+  if (h.decorId != null) return false;
   if (S.tool === 'electric') { const t = target(h); drag = { wire: true, start: t, end: t, n: [...h.normal] }; lastKey = ''; return true; }
   const t = target(h), vtx = S.tool === 'wall' && edgeWalls();
   const s = vtx ? [Math.round(h.point.x / CELL), t[1], Math.round(h.point.z / CELL)] : t;
   drag = { start: s, end: s, vtx }; lastKey = ''; return true;
 }
-function moveDrag(x, y) { if (!drag) return; if (drag.wire) { const e = planeFace(x, y, drag.start, drag.n); if (e) drag.end = e; return; } const e = drag.vtx ? planeVertex(x, y, drag.start[1]) : planeCell(x, y, drag.start[1]); if (e) drag.end = e; }
+function moveDrag(x, y) { if (!drag) return;
+  if (drag.zoop) { const h = pick(x, y); if (h?.point) drag.endPoint = { ...h.point, y: drag.startPoint.y }; lastKey = ''; return; } if (drag.wire) { const e = planeFace(x, y, drag.start, drag.n); if (e) drag.end = e; return; } const e = drag.vtx ? planeVertex(x, y, drag.start[1]) : planeCell(x, y, drag.start[1]); if (e) drag.end = e; }
 function endDrag() {
   if (!drag) return; lastKey = '';
   const P = lastPrev, wasWire = drag.wire; drag = null; view.ghostCells(null); elec.ghostWires(null);
@@ -828,6 +954,20 @@ function endDrag() {
     else if (P?.wpv?.valid) { if (S.pawn) { pawn.enqueueWires(P.wpv); toast(`Wiring queued for the pawn · ${P.wpv.add.length} pieces`); } else world.placeWires(P.wpv); }
     else if (P?.wpv) toast(P.wpv.reason, true);
     renderUI(); return;
+  }
+  if (P?.zoop) {
+    let placed = 0;
+    for (const pt of P.zoop) {
+      if (S.tool === 'decor') {
+        const cell = [Math.floor(pt.x / CELL), Math.floor(pt.y / CELL) - 1, Math.floor(pt.z / CELL)];
+        const pv = world.decorPreview(S.decor, { cell, normal: [0, 1, 0], point: pt }, S.r);
+        if (pv.valid && world.placeDecor(pv, { group: 'zoop' })) placed++;
+      } else {
+        const pv = world.piecePreview(S.piece, S.mat, pt, S.yaw, { snap: 'grid' });
+        if (pv.valid && world.placePiece(pv, { group: 'zoop' })) placed++;
+      }
+    }
+    toast(`Zoop placed ${placed}/${P.zoop.length} · one undo step`); roomToast(); renderUI(); return;
   }
   if (!P?.cells) return;
   if (S.tool === 'wall' && mods.ctrl) world.carve(P.cells);
@@ -891,9 +1031,9 @@ function fpUp(e) {
 const swing = () => { fp.swing = 1; };
 canvas.addEventListener('pointerdown', e => {
   canvas.focus();
-  if (S.fp) { mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; try { canvas.setPointerCapture(e.pointerId); } catch {} fpDown(e); return; }
+  if (S.fp) { mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; mods.alt = e.altKey; try { canvas.setPointerCapture(e.pointerId); } catch {} fpDown(e); return; }
   canvas.setPointerCapture(e.pointerId);
-  mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey;
+  mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; mods.alt = e.altKey;
   const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, b: e.button, moved: false, touch: e.pointerType !== 'mouse' };
   ptrs.set(e.pointerId, p);
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; ptrs.forEach(q => q.moved = true); drag = null; return; }
@@ -901,7 +1041,7 @@ canvas.addEventListener('pointerdown', e => {
   if (e.button === 0 && S.tool === 'terrain' && !EX.pick && !sampling) { stroke = { id: 'stroke' + now(), t: 0 }; p.sculpt = true; sculptAt(e.clientX, e.clientY); }
 });
 canvas.addEventListener('pointermove', e => {
-  mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey;
+  mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; mods.alt = e.altKey;
   if (S.fp) { fpMove(e); return; }
   if (e.pointerType === 'mouse') mouse = { x: e.clientX, y: e.clientY };
   const p = ptrs.get(e.pointerId);
@@ -915,7 +1055,11 @@ canvas.addEventListener('pointermove', e => {
   }
   if (p.dragging) return;
   if (p.sculpt && ptrs.size === 1) { if (now() - stroke.t > 55) { stroke.t = now(); sculptAt(e.clientX, e.clientY); } return; }
-  if ((p.b === 2 || (p.touch && p.moved && !touchDrag)) && ptrs.size === 1) { cam.yaw -= dx * 0.006; cam.pitch = Math.min(1.45, Math.max(0.08, cam.pitch + dy * 0.005)); }
+  if ((p.b === 2 || (p.touch && p.moved && !touchDrag)) && ptrs.size === 1) {
+    cam.yaw -= dx * 0.006; cam.pitch = clampPitch(cam.pitch + dy * 0.005);
+    camVel.yaw = -dx * 0.006 * 60; camVel.pitch = dy * 0.005 * 60;
+  }
+  if (p.b === 1 && p.moved && ptrs.size === 1) pan(-dx * 0.02 * cam.dist / 17, dy * 0.02 * cam.dist / 17);   // middle-drag pan
 });
 const up = e => {
   if (S.fp) { fpUp(e); return; }
@@ -936,16 +1080,28 @@ const up = e => {
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
 canvas.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !drag && !S.fp) { mouse = null; view.ghostCells(null); view.ghostDecorAt(null); view.cursorAt(null); lastKey = ''; } });
 $('jumpBtn').addEventListener('pointerdown', e => { e.preventDefault(); fp.jump = true; setTimeout(() => fp.jump = false, 120); });
-canvas.addEventListener('wheel', e => { e.preventDefault(); if (S.fp) return; cam.dist = Math.min(80, Math.max(4, cam.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault(); if (S.fp) return;
+  const before = cam.dist, after = clampDist(cam.dist * Math.exp(e.deltaY * 0.001));
+  const h = pick(e.clientX, e.clientY);
+  if (h?.point && after < before) { const t = zoomTarget(cam.t, h.point, before, after); cam.t.set(t.x, t.y, t.z); }
+  cam.dist = after;
+}, { passive: false });
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   if (e.key === 'Escape' && EX.pick) { EX.pick = false; lastKey = ''; renderExport(); return; }
-  const k = e.key.toLowerCase(); mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; lastKey = '';
+  const k = e.key.toLowerCase(); mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; mods.alt = e.altKey; lastKey = '';
   if (mods.ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mods.ctrl && k === 'y') { e.preventDefault(); redo(); return; }
   if (mods.ctrl) return;
   keys.add(k);
-  if (k === 'q') rotate(1); if (k === 'e') rotate(-1);
+  if (BP.stamp && (k === 'q' || k === 'e')) { BP.rot = (BP.rot + (k === 'q' ? 1 : 3)) % 4; lastKey = ''; }
+  else { if (k === 'q') rotate(1); if (k === 'e') rotate(-1); }
+  if (k === 'pageup') { e.preventDefault(); cycleFloor(1); }
+  if (k === 'pagedown') { e.preventDefault(); cycleFloor(-1); }
+  if (k === 'y') upgradeHovered();
+  if (k === 'b' && e.shiftKey) { camBookmark = { t: cam.t.clone(), yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist }; toast('Camera bookmark saved'); }
+  else if (k === 'b') { if (camBookmark) { cam.t.copy(camBookmark.t); cam.yaw = camBookmark.yaw; cam.pitch = camBookmark.pitch; cam.dist = camBookmark.dist; toast('Camera bookmark'); } else snapCamera(); }
   if (k === 'i') toggleIntegrity();
   if (k === '/') { e.preventDefault(); $('q').focus(); $('q').select(); }
   if (k === 'u') togglePower();
@@ -955,7 +1111,7 @@ addEventListener('keydown', e => {
   if (k === 'g') { S.mat = MATS[(MATS.indexOf(S.mat) + 1) % MATS.length]; renderUI(); }
   if (k === 't') setSampling(!sampling);
   if (k === 'delete' && !EX.pick && (S.fp || mouse)) { removeAt(S.fp ? pick(...centre()) : pick(mouse.x, mouse.y)); renderUI(); }
-  if (k === 'escape') { if (ui.pop) { ui.pop = null; renderPop(); } if (sampling) setSampling(false); drag = null; touchDrag = false; view.ghostCells(null); }
+  if (k === 'escape') { if (ui.pop) { ui.pop = null; renderPop(); } if (sampling) setSampling(false); BP.pick = BP.stamp = false; view.footprintAt(null); drag = null; touchDrag = false; view.ghostCells(null); }
   if (k === 'p') togglePawn();
   if (k === 'tab' && S.tool === 'piece') { e.preventDefault(); cycleSnap(); }
   if (S.tool === 'piece' && (k === 'z' || k === 'x')) cycleCorner(k === 'z' ? -1 : 1);
@@ -963,7 +1119,7 @@ addEventListener('keydown', e => {
   const ti = KEYS.indexOf(k); if (ti >= 0 && TOOLS[ti]) setTool(TOOLS[ti][0]);
   if (k === ' ') e.preventDefault();
 });
-addEventListener('keyup', e => { keys.delete(e.key.toLowerCase()); mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; lastKey = ''; });
+addEventListener('keyup', e => { keys.delete(e.key.toLowerCase()); mods.shift = e.shiftKey; mods.ctrl = e.ctrlKey || e.metaKey; mods.alt = e.altKey; lastKey = ''; });
 addEventListener('blur', () => keys.clear());
 
 // ---------- loop ----------
@@ -980,7 +1136,12 @@ function frame(now) {
     if (keys.has('w')) pan(0, sp); if (keys.has('s')) pan(0, -sp); if (keys.has('a')) pan(-sp, 0); if (keys.has('d')) pan(sp, 0);
     if (keys.has(' ')) cam.t.y += sp; if (keys.has('c')) cam.t.y = Math.max(0, cam.t.y - sp);
   }
+  if (!S.fp && !ptrs.size && (camVel.yaw || camVel.pitch)) {
+    const [dyaw, vy] = inertiaStep(camVel.yaw, dt), [dp, vp] = inertiaStep(camVel.pitch, dt);
+    cam.yaw += dyaw; cam.pitch = clampPitch(cam.pitch + dp); camVel.yaw = vy; camVel.pitch = vp;
+  }
   updateCam();
+  view.setFloor(S.fp ? null : S.floor);
   view.setCutaway(S.fp ? 'up' : S.cut, S.fp ? new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z) : cam.t, S.fp ? fp.yaw : cam.yaw);
   if (S.fp) preview(...centre());
   else if (mouse && !ptrs.size) preview(mouse.x, mouse.y);

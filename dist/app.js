@@ -785,10 +785,10 @@
       this._settle();
       return this._commit();
     }
-    replace(items, m) {
-      this._begin("replace");
+    replace(items, m, { group = null } = {}) {
+      this._begin("replace", group);
       for (const it of items) {
-        const k = keyOf(it), c = this.node(k);
+        const k = typeof it === "string" || typeof it === "number" ? it : keyOf(it), c = this.node(k);
         if (c && c.m !== m) this._set(k, isP(k) ? { ...this._pieceData(c), m } : { ...c, m });
       }
       this._settle();
@@ -1700,6 +1700,56 @@
     return `${slug}.building.json`;
   }
 
+  // core/rooms.js
+  var ROOM_RECIPES = [
+    { id: "bedroom", name: "Bedroom", needs: { bed: 1, light: 1 }, buff: "sleep here: rested" },
+    { id: "dining", name: "Dining room", needs: { table: 1, chair: 1 }, buff: "eat here: fed" },
+    { id: "lounge", name: "Lounge", needs: { hearth: 1, chair: 1 }, buff: "warm up here: comfort" },
+    { id: "study", name: "Study", needs: { bookshelf: 1, chair: 1 }, buff: "read here: research" },
+    { id: "workshop", name: "Workshop", needs: { workbench: 1 }, buff: "craft here" }
+  ];
+  var ALIAS = {
+    propBed: "bed",
+    propTableLong: "table",
+    propChair: "chair",
+    propStool: "chair",
+    propCandles: "light",
+    torch: "light",
+    lantern: "light",
+    chandelier: "light",
+    candle: "light",
+    lamp: "light",
+    walllamp: "light",
+    floodlight: "light"
+  };
+  var roomKind = (type) => ALIAS[type] || type;
+  function detectRooms(world, { clusterDist = 7 } = {}) {
+    const items = [...world.decor.values()].map((d) => ({ kind: roomKind(d.type), x: d.pos.x, y: d.pos.y, z: d.pos.z }));
+    const clusters = [];
+    for (const it of items) {
+      let home = clusters.find((c) => c.some((o) => Math.hypot(o.x - it.x, o.z - it.z) <= clusterDist && Math.abs(o.y - it.y) < 3));
+      if (!home) clusters.push(home = []);
+      home.push(it);
+    }
+    const totals = /* @__PURE__ */ new Map();
+    for (const cluster of clusters) {
+      const have = {};
+      for (const it of cluster) have[it.kind] = (have[it.kind] || 0) + 1;
+      for (let again = true; again; ) {
+        again = false;
+        for (const recipe of ROOM_RECIPES) {
+          if (Object.entries(recipe.needs).every(([k, n]) => (have[k] || 0) >= n)) {
+            for (const [k, n] of Object.entries(recipe.needs)) have[k] -= n;
+            totals.set(recipe.id, (totals.get(recipe.id) || 0) + 1);
+            again = true;
+          }
+        }
+      }
+    }
+    return ROOM_RECIPES.filter((r) => totals.has(r.id)).map((r) => ({ id: r.id, name: r.name, buff: r.buff, count: totals.get(r.id) }));
+  }
+  var roomSummary = (rooms) => rooms.map((r) => `${r.name}${r.count > 1 ? " \xD7" + r.count : ""}`).join(" \xB7 ");
+
   // core/validate.js
   var PROP_TRI_BUDGET = 5e3;
   function validateBuilding(world, { triBudget = PROP_TRI_BUDGET } = {}) {
@@ -1726,13 +1776,237 @@
     if (!s.comfortItems) warnings.push("No comfort items \u2014 nothing to sit/sleep/warm at");
     const unknown = [...new Set([...world.decor.values()].map((d) => d.type).filter((t) => !world.decorDefs[t]))];
     if (unknown.length) issues.push(`Unknown decor types: ${unknown.join(", ")}`);
+    const rooms = detectRooms(world);
     return {
       ok: !issues.length,
       issues,
       warnings,
-      stats: { components, nodes: nodes.length, weak, propTris: s.propTris, draws, roofs: world.roofs?.length || 0, comfortItems: s.comfortItems }
+      rooms,
+      stats: { components, nodes: nodes.length, weak, propTris: s.propTris, draws, roofs: world.roofs?.length || 0, comfortItems: s.comfortItems, rooms: rooms.reduce((a, r) => a + r.count, 0) }
     };
   }
+
+  // core/blueprint.js
+  var BLUEPRINT_FORMAT = "building-blueprint";
+  function makeBlueprint(world, keys = null, name = "Blueprint") {
+    const save = extractStructure(world, keys);
+    if (!save.cells.length && !save.walls.length && !save.pieces.length) return null;
+    const b = boundsOf(world, keys);
+    let ox = Infinity, oz = Infinity, oy = Infinity;
+    for (const [x, y, z] of [...save.cells, ...save.walls]) {
+      ox = Math.min(ox, x);
+      oy = Math.min(oy, y);
+      oz = Math.min(oz, z);
+    }
+    if (!Number.isFinite(ox)) {
+      ox = Math.floor(b.x0 / CELL);
+      oz = Math.floor(b.z0 / CELL);
+    }
+    if (!Number.isFinite(oy)) oy = Math.floor(b.y0 / CELL);
+    const shift = (x, y, z) => [x - ox, y - oy, z - oz];
+    const bp = {
+      format: BLUEPRINT_FORMAT,
+      version: 1,
+      name,
+      size: [Math.max(...save.cells.map((c) => c[0]), ox) - ox + 1, Math.max(...save.cells.map((c) => c[2]), oz) - oz + 1],
+      cells: save.cells.map(([x, y, z, ...rest]) => [...shift(x, y, z), ...rest]),
+      walls: save.walls.map(([x, y, z, a, ...rest]) => [...shift(x, y, z), a, ...rest]),
+      pieces: (save.pieces || []).map(([id, defId, i, x, y, z, yaw]) => [id, defId, i, x - ox * CELL, y - oy * CELL, z - oz * CELL, yaw]),
+      decor: (save.decor || []).map((d) => shiftDecor(d, -ox, -oy, -oz)),
+      roofs: (save.roofs || []).map((r) => ({ ...r, x0: r.x0 - ox * CELL, x1: r.x1 - ox * CELL, z0: r.z0 - oz * CELL, z1: r.z1 - oz * CELL, y: r.y - oy * CELL })),
+      markers: (save.markers || []).map((m) => ({ ...m, x: m.x - ox * CELL, y: m.y - oy * CELL, z: m.z - oz * CELL })),
+      mats: save.mats
+    };
+    return bp;
+  }
+  function shiftDecor(d, dx, dy, dz) {
+    const key = (k) => {
+      const c = unKey(k);
+      return typeof c === "string" ? c : keyOf([c[0] + dx, c[1] + dy, c[2] + dz, ...c.length === 4 ? [c[3]] : []]);
+    };
+    return {
+      ...d,
+      pos: { x: d.pos.x + dx * CELL, y: d.pos.y + dy * CELL, z: d.pos.z + dz * CELL },
+      occ: (d.occ || []).map(key),
+      host: d.host?.decor != null ? { decor: d.host.decor } : { cells: (d.host?.cells || []).map(key) },
+      bounds: d.bounds ? { minx: d.bounds.minx + dx * CELL, maxx: d.bounds.maxx + dx * CELL, minz: d.bounds.minz + dz * CELL, maxz: d.bounds.maxz + dz * CELL, top: d.bounds.top + dy * CELL } : null
+    };
+  }
+  var rotCell = ([x, z], r) => [[x, z], [-z - 1, x], [-x - 1, -z - 1], [z, -x - 1]][r & 3];
+  var rotVert = ([x, z], r) => [[x, z], [-z, x], [-x, -z], [z, -x]][r & 3];
+  var rotPt = (x, z, r) => [[x, z], [-z, x], [-x, -z], [z, -x]][r & 3];
+  function rotEdge([x, y, z, a], r) {
+    const p = rotVert([x, z], r), q = rotVert(a === 0 ? [x + 1, z] : [x, z + 1], r);
+    return p[1] === q[1] ? [Math.min(p[0], q[0]), y, p[1], 0] : [p[0], y, Math.min(p[1], q[1]), 1];
+  }
+  function rotKey(k, r, dx, dy, dz) {
+    const c = unKey(k);
+    if (typeof c === "string") return c;
+    if (c.length === 4) {
+      const e = rotEdge(c, r);
+      return EK(e[0] + dx, e[1] + dy, e[2] + dz, e[3]);
+    }
+    const [x, z] = rotCell([c[0], c[2]], r);
+    return K(x + dx, c[1] + dy, z + dz);
+  }
+  function blueprintFootprint(bp, dx, dz, rot = 0) {
+    const [w, d] = bp.size, corners2 = [[0, 0], [w, 0], [0, d], [w, d]].map((c) => rotVert(c, rot));
+    const xs = corners2.map((c) => c[0] + dx), zs = corners2.map((c) => c[1] + dz);
+    return { x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
+  }
+  function stampBlueprint(world, bp, { dx = 0, dz = 0, dy = 0, rot = 0 } = {}) {
+    if (!bp || bp.format !== BLUEPRINT_FORMAT) return null;
+    const r = (rot % 4 + 4) % 4, mats = bp.mats || Object.keys(world.mats);
+    const out = { cells: 0, walls: 0, pieces: 0, decor: 0, roofs: 0, skipped: 0 };
+    world._begin("blueprint");
+    for (const [x, y, z, i, p, sh] of bp.cells || []) {
+      const [rx, rz] = rotCell([x, z], r), k = K(rx + dx, y + dy, rz + dz);
+      if (world.has(k) || world.occ.has(k) || !world.mats[mats[i]]) {
+        out.skipped++;
+        continue;
+      }
+      world._set(k, sh ? { m: mats[i], p: p || null, s: sh } : { m: mats[i], p: p || null });
+      out.cells++;
+    }
+    for (const [x, y, z, a, i, p0, p1] of bp.walls || []) {
+      const e = rotEdge([x, y, z, a], r), k = EK(e[0] + dx, e[1] + dy, e[2] + dz, e[3]);
+      if (world.has(k) || !world.mats[mats[i]]) {
+        out.skipped++;
+        continue;
+      }
+      const flip = r === 1 || r === 2;
+      world._set(k, { m: mats[i], p0: (flip ? p1 : p0) || null, p1: (flip ? p0 : p1) || null });
+      out.walls++;
+    }
+    for (const [, defId, i, x, y, z, yaw] of bp.pieces || []) {
+      if (!world.pieceDefs[defId] || !world.mats[mats[i]]) {
+        out.skipped++;
+        continue;
+      }
+      const [px, pz] = rotPt(x, z, r);
+      const pv = world.evaluatePiece(defId, mats[i], { x: px + dx * CELL, y: y + dy * CELL, z: pz + dz * CELL }, yaw + r * Math.PI / 2);
+      if (!pv.valid) {
+        out.skipped++;
+        continue;
+      }
+      world._set("p" + world.nextPiece++, { defId, m: mats[i], pos: pv.pos, yaw: pv.yaw });
+      out.pieces++;
+    }
+    const idMap = /* @__PURE__ */ new Map();
+    for (const d of bp.decor || []) {
+      if (!world.decorDefs[d.type]) {
+        out.skipped++;
+        continue;
+      }
+      const occ = (d.occ || []).map((k) => rotKey(k, r, dx, dy, dz));
+      if (occ.some((k) => world.cells.has(k) || world.occ.has(k))) {
+        out.skipped++;
+        continue;
+      }
+      const [px, pz] = rotPt(d.pos.x, d.pos.z, r);
+      let bounds = null;
+      if (d.bounds) {
+        const cs = [[d.bounds.minx, d.bounds.minz], [d.bounds.maxx, d.bounds.minz], [d.bounds.minx, d.bounds.maxz], [d.bounds.maxx, d.bounds.maxz]].map(([x, z]) => rotPt(x, z, r));
+        bounds = {
+          minx: Math.min(...cs.map((c) => c[0])) + dx * CELL,
+          maxx: Math.max(...cs.map((c) => c[0])) + dx * CELL,
+          minz: Math.min(...cs.map((c) => c[1])) + dz * CELL,
+          maxz: Math.max(...cs.map((c) => c[1])) + dz * CELL,
+          top: d.bounds.top + dy * CELL
+        };
+      }
+      const host = d.host?.decor != null ? idMap.has(d.host.decor) ? { decor: idMap.get(d.host.decor) } : null : { cells: (d.host?.cells || []).map((k) => rotKey(k, r, dx, dy, dz)) };
+      if (!host || host.cells && host.cells.some((k) => !world.has(k))) {
+        out.skipped++;
+        continue;
+      }
+      const nd = {
+        id: world.nextDecor++,
+        type: d.type,
+        r: ((d.r || 0) + r) % 4,
+        pos: { x: px + dx * CELL, y: d.pos.y + dy * CELL, z: pz + dz * CELL },
+        yaw: (d.yaw || 0) + r * Math.PI / 2,
+        occ,
+        host,
+        bounds
+      };
+      world._addDecor(nd);
+      world.rec.decor.push({ op: "add", d: nd });
+      idMap.set(d.id, nd.id);
+      out.decor++;
+    }
+    if (bp.roofs?.length) {
+      const roofs = bp.roofs.map((roof) => {
+        const cs = [[roof.x0, roof.z0], [roof.x1, roof.z0], [roof.x0, roof.z1], [roof.x1, roof.z1]].map(([x, z]) => rotPt(x, z, r));
+        return {
+          ...roof,
+          x0: Math.min(...cs.map((c) => c[0])) + dx * CELL,
+          x1: Math.max(...cs.map((c) => c[0])) + dx * CELL,
+          z0: Math.min(...cs.map((c) => c[1])) + dz * CELL,
+          z1: Math.max(...cs.map((c) => c[1])) + dz * CELL,
+          y: roof.y + dy * CELL
+        };
+      });
+      world.rec.roofs = [world.roofs.map((x) => ({ ...x })), [...world.roofs, ...roofs]];
+      world.roofs = [...world.roofs, ...roofs];
+      out.roofs = roofs.length;
+    }
+    for (const m of bp.markers || []) {
+      const [mx, mz] = rotPt(m.x, m.z, r);
+      world.markers.push({ ...m, x: mx + dx * CELL, y: m.y + dy * CELL, z: mz + dz * CELL });
+    }
+    world._settle();
+    world._commit();
+    return out;
+  }
+
+  // core/tiers.js
+  var MATERIAL_TIERS = {
+    thatch: "wood",
+    wood: "core",
+    core: "stone",
+    plaster: "brick",
+    brick: "stone",
+    stone: "marble",
+    marble: "iron",
+    iron: null
+  };
+  var nextTier = (mat) => MATERIAL_TIERS[mat] ?? null;
+  function upgradeTier(world, keys) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const k of keys) {
+      const c = world.node(k);
+      if (!c) continue;
+      const to = nextTier(c.m);
+      if (!to || !world.mats[to]) continue;
+      if (!groups.has(to)) groups.set(to, []);
+      groups.get(to).push(k);
+    }
+    let changed = 0;
+    const byPair = {};
+    for (const [to, ks] of groups) {
+      const from = world.node(ks[0]).m;
+      world.replace(ks, to, { group: "tier-upgrade" });
+      changed += ks.length;
+      byPair[`${from}\u2192${to}`] = ks.length;
+    }
+    return { changed, byPair, cost: 0 };
+  }
+
+  // core/camera.js
+  var STOREY_H = 3;
+  var floorVisible = (y, level) => level == null || y < (level + 1) * STOREY_H;
+  function zoomTarget(t, point, distBefore, distAfter) {
+    if (!point || distBefore <= 0) return t;
+    const f = Math.max(0, Math.min(1, 1 - distAfter / distBefore));
+    return { x: t.x + (point.x - t.x) * f, y: t.y + (point.y - t.y) * f, z: t.z + (point.z - t.z) * f };
+  }
+  function inertiaStep(vel, dt, decay = 6) {
+    const next = vel * Math.exp(-decay * dt);
+    return [vel * dt, Math.abs(next) < 1e-4 ? 0 : next];
+  }
+  var clampPitch = (p) => Math.max(0.02, Math.min(1.5, p));
+  var clampDist = (d) => Math.max(3, Math.min(90, d));
 
   // core/props.js
   var P = (name, file, fp, h, tris, price, comfort = 0, use = "sit") => ({
@@ -2871,6 +3145,7 @@
       this.dirty = true;
       this.integrity = false;
       this.cut = { mode: "up", x: 0, y: 0, z: 0, yaw: 0 };
+      this.floorLevel = null;
       this.decorGroups = /* @__PURE__ */ new Map();
       this.vines = { on: false, level: 1, seed: 1, mesh: null, dirty: false, stale: true, strips: [], wait: 0, count: 0 };
       this.debris = [];
@@ -3326,7 +3601,16 @@
         this.vines.dirty = true;
       }
     }
+    /** Floor selector: hide storeys above `level` (null = all). Visibility only. */
+    setFloor(level) {
+      if (this.floorLevel === level) return;
+      this.floorLevel = level;
+      this.dirty = true;
+      this.decorDirty = true;
+      this.vines.dirty = true;
+    }
     hiddenAt(x, y, z) {
+      if (!floorVisible(y, this.floorLevel)) return true;
       const c = this.cut;
       if (c.mode === "up") return false;
       if (y < c.y + 0.75) return false;
@@ -3370,6 +3654,7 @@
           m.castShadow = m.receiveShadow = true;
           this._roofGroup.add(m);
         };
+        if (!floorVisible(r.y + 0.01, this.floorLevel)) continue;
         part(g.slopes, r.color || "#c9a75a");
         part(g.ends, r.wallColor || "#e4dccb");
         part(g.ridge, r.ridgeColor || "#6f4a2c");
@@ -5462,6 +5747,81 @@
       items.sort((a, b) => Math.hypot(a.pos.x - cam.t.x, a.pos.z - cam.t.z) - Math.hypot(b.pos.x - cam.t.x, b.pos.z - cam.t.z));
       const it = items[0], buff = comfortBuff.apply(world.decorDefs[it.type], 20);
       toast(`${COMFORT_VERBS[buff.verb]}: ${it.name} \xB7 comfort ${buff.level} \xB7 ${comfortBuff.label()}`);
+    }, structureKeysAt = function(h) {
+      let d = h?.decorId != null ? world.decor.get(h.decorId) : null;
+      while (d?.host?.decor != null) d = world.decor.get(d.host.decor);
+      const at = h?.decorId != null ? d?.host?.cells?.[0] : h && !h.ground ? keyOf(h.piece || h.edge || h.cell) : null;
+      return at == null ? null : connectedStructure(world, at);
+    }, blueprintPickAt = function(h) {
+      const keys2 = structureKeysAt(h);
+      if (!keys2?.size) return toast("Click a building to copy", true);
+      BP.data = makeBlueprint(world, keys2, "Blueprint " + (/* @__PURE__ */ new Date()).toLocaleTimeString());
+      BP.pick = false;
+      try {
+        localStorage.setItem("building-blueprint", JSON.stringify(BP.data));
+      } catch {
+      }
+      toast(`Blueprint copied: ${BP.data.size[0]}\xD7${BP.data.size[1]} cells \xB7 Menu \u2192 Stamp blueprint`);
+    }, blueprintStampAt = function(h) {
+      if (!h?.point) return toast("Click ground to stamp", true);
+      const dx = Math.floor(h.point.x / CELL), dz = Math.floor(h.point.z / CELL);
+      const r = stampBlueprint(world, BP.data, { dx, dz, rot: BP.rot });
+      view.dirty = true;
+      view.decorDirty = true;
+      renderUI();
+      toast(`Stamped ${r.cells + r.walls} blocks/walls \xB7 ${r.decor} decor \xB7 ${r.pieces} pieces${r.skipped ? ` \xB7 ${r.skipped} skipped (blocked)` : ""} \xB7 undoable`);
+      roomToast();
+    }, downloadBlueprint = function() {
+      if (!BP.data) return toast("Copy a blueprint first", true);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(BP.data)], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "blueprint.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1e3);
+    }, importBlueprint = function() {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.onchange = async () => {
+        try {
+          const data = JSON.parse(await input.files[0].text());
+          if (data.format !== "building-blueprint") throw new Error("not a blueprint file");
+          BP.data = data;
+          localStorage.setItem("building-blueprint", JSON.stringify(data));
+          toast(`Blueprint imported: ${data.name || "unnamed"} \xB7 Menu \u2192 Stamp`);
+        } catch (e) {
+          toast("Import failed: " + e.message, true);
+        }
+      };
+      input.click();
+    }, upgradeHovered = function() {
+      const h = lastPrev?.h, keys2 = structureKeysAt(h);
+      if (!keys2?.size) return toast("Point at a structure to upgrade", true);
+      const r = upgradeTier(world, keys2);
+      view.dirty = true;
+      renderUI();
+      toast(r.changed ? `Upgraded ${r.changed} pieces (${Object.entries(r.byPair).map(([k, n]) => `${k} \xD7${n}`).join(", ")}) \xB7 cost 0 \xB7 undoable` : "Already top tier (iron)");
+    }, roomToast = function() {
+      const rooms = detectRooms(world), total = rooms.reduce((a, r) => a + r.count, 0);
+      if (total > lastRoomCount && rooms.length) toast(`Room complete: ${roomSummary(rooms)}`);
+      lastRoomCount = total;
+    }, cycleFloor = function(d) {
+      const levels = [null, 0, 1, 2, 3];
+      S.floor = levels[(levels.indexOf(S.floor) + d + levels.length) % levels.length];
+      view.setFloor(S.floor);
+      lastKey = "";
+      toast(S.floor == null ? "All floors visible" : `Floor ${S.floor + 1} and below`);
+      renderUI();
+    }, snapCamera = function() {
+      const b = boundsOf(world);
+      if (!b) return toast("Nothing built", true);
+      cam.t.set((b.x0 + b.x1) / 2, Math.min(3, (b.y0 + b.y1) / 2), (b.z0 + b.z1) / 2);
+      cam.dist = clampDist(Math.max(b.x1 - b.x0, b.z1 - b.z0) * 1.4 + 6);
+      camVel.yaw = camVel.pitch = camVel.dist = 0;
+      toast("Camera snapped to building");
     }, toggleIntegrity = function() {
       view.setIntegrity(!view.integrity);
       if (view.integrity && elec.overlay) elec.setOverlay(false);
@@ -5627,6 +5987,13 @@
         sampling = false;
         setElMode("wire");
         return toast("Copied wire");
+      }
+      const roofHit = h?.point && (world.roofs || []).find((r) => h.point.x >= r.x0 && h.point.x <= r.x1 && h.point.z >= r.z0 && h.point.z <= r.z1 && h.point.y >= r.y - 1);
+      if (roofHit && h.point.y >= roofHit.y - 0.5) {
+        S.roofPitch = roofHit.pitch;
+        sampling = false;
+        renderUI();
+        return toast(`Copied ${roofHit.kind} roof ${roofHit.pitch}\xB0 \xB7 Menu \u2192 ${roofHit.kind === "hip" ? "Hip" : "Gable"} roof`);
       }
       if (!h || h.ground && h.decorId == null) return toast("Point at a part to copy it", true);
       if (h.decorId != null) {
@@ -6012,6 +6379,14 @@
     }, stampAt = function(h, offset) {
       const at = offset ? target(h) : h.cell;
       return world.stampCells(S.stamp, at, (faceR(h) + S.r) % 4);
+    }, zoopPositions = function() {
+      if (!drag?.zoop || !drag.endPoint) return [];
+      const a = drag.startPoint, b = drag.endPoint;
+      const spacing = S.tool === "decor" ? Math.max(...world.decorDefs[S.decor].fp || [1, 1]) * CELL : Math.max(world.pieceDefs[S.piece].size[0], 0.5);
+      const dx = b.x - a.x, dz = b.z - a.z, len2 = Math.hypot(dx, dz);
+      const n = Math.min(64, Math.floor(len2 / spacing) + 1), out = [];
+      for (let i = 0; i < n; i++) out.push({ x: a.x + (len2 ? dx / len2 * spacing * i : 0), y: a.y, z: a.z + (len2 ? dz / len2 * spacing * i : 0) });
+      return out;
     }, preview = function(x, y) {
       const h = pick(x, y);
       const fine = h && (h.decorId != null || S.tool === "piece" || S.tool === "terrain");
@@ -6025,6 +6400,24 @@
         view.cursorAt(null);
         view.brushAt(null);
         status(h && !h.ground ? "Click to pick this building for export" : "Point at a block, wall or piece of the building", !(h && !h.ground));
+        return lastPrev = { h };
+      }
+      if (BP.pick) {
+        view.ghostCells(null);
+        view.ghostDecorAt(null);
+        view.ghostPieceAt(null);
+        status(h && !h.ground ? "Click to copy this building as a blueprint" : "Point at a building to copy", !(h && !h.ground));
+        return lastPrev = { h };
+      }
+      if (BP.stamp && BP.data) {
+        view.ghostCells(null);
+        view.ghostDecorAt(null);
+        view.ghostPieceAt(null);
+        if (h?.point) {
+          const f = blueprintFootprint(BP.data, Math.floor(h.point.x / CELL), Math.floor(h.point.z / CELL), BP.rot);
+          view.footprintAt({ x0: f.x0 * CELL, z0: f.z0 * CELL, x1: f.x1 * CELL, z1: f.z1 * CELL, y: 0 }, "#ffd166");
+          status(`Stamp ${BP.data.name} \xB7 ${f.x1 - f.x0}\xD7${f.z1 - f.z0} cells \xB7 rotated ${BP.rot * 90}\xB0 \xB7 Q/E rotates`);
+        } else status("Click ground to stamp the blueprint");
         return lastPrev = { h };
       }
       view.ghostCells(null);
@@ -6041,6 +6434,13 @@
       }
       const P3 = { h };
       const tl = S.tool, mat = world.mats[S.mat];
+      if (drag?.zoop) {
+        const pts = zoopPositions();
+        P3.zoop = pts;
+        view.ghostCells(pts.map((pt) => [Math.floor(pt.x / CELL), Math.floor(pt.y / CELL), Math.floor(pt.z / CELL)]), "#7cf0d0");
+        status(`Zoop: ${pts.length} \xD7 ${tl === "decor" ? world.decorDefs[S.decor].name : world.pieceDefs[S.piece].name} in a row \xB7 release to place`);
+        return lastPrev = P3;
+      }
       if (tl === "terrain") {
         if (!h) {
           status("Point at the ground");
@@ -6262,6 +6662,17 @@
       toast(`${g.rooms.length} rooms \xB7 ${g.doors.length} doors \xB7 ${g.spawns.length} spawns \xB7 ${g.loot.length} loot${S.pawn ? " \xB7 queued" : ""}`);
       S.gen.seed = Math.random() * 1e6 | 0;
     }, commit = function(x, y) {
+      if (BP.pick) {
+        blueprintPickAt(pick(x, y));
+        renderUI();
+        return;
+      }
+      if (BP.stamp) {
+        blueprintStampAt(pick(x, y));
+        lastKey = "";
+        preview(x, y);
+        return;
+      }
       if (EX.pick) {
         exportPickAt(pick(x, y));
         return;
@@ -6288,8 +6699,10 @@
         return;
       }
       if (tl === "decor") {
-        if (P3.pv?.valid) S.pawn ? pawn.enqueueDecor(P3.pv, world.decorDefs[S.decor].name) : world.placeDecor(P3.pv);
-        else if (P3.pv) toast(P3.pv.reason, true);
+        if (P3.pv?.valid) {
+          S.pawn ? pawn.enqueueDecor(P3.pv, world.decorDefs[S.decor].name) : world.placeDecor(P3.pv);
+          roomToast();
+        } else if (P3.pv) toast(P3.pv.reason, true);
       } else if (tl === "piece") {
         if (P3.ppv?.valid) S.pawn ? pawn.enqueuePiece(P3.ppv, world.pieceDefs[S.piece].name) : world.placePiece(P3.ppv);
         else if (P3.ppv) toast(P3.ppv.reason, true);
@@ -6318,7 +6731,13 @@
       preview(x, y);
     }, startDrag = function(x, y) {
       const h = pick(x, y);
-      if (!h || h.decorId != null) return false;
+      if (!h) return false;
+      if (mods.alt && (S.tool === "decor" || S.tool === "piece") && h.point) {
+        drag = { zoop: true, startPoint: { ...h.point }, endPoint: { ...h.point }, startHit: h };
+        lastKey = "";
+        return true;
+      }
+      if (h.decorId != null) return false;
       if (S.tool === "electric") {
         const t2 = target(h);
         drag = { wire: true, start: t2, end: t2, n: [...h.normal] };
@@ -6332,6 +6751,12 @@
       return true;
     }, moveDrag = function(x, y) {
       if (!drag) return;
+      if (drag.zoop) {
+        const h = pick(x, y);
+        if (h?.point) drag.endPoint = { ...h.point, y: drag.startPoint.y };
+        lastKey = "";
+        return;
+      }
       if (drag.wire) {
         const e2 = planeFace(x, y, drag.start, drag.n);
         if (e2) drag.end = e2;
@@ -6355,6 +6780,23 @@
             toast(`Wiring queued for the pawn \xB7 ${P3.wpv.add.length} pieces`);
           } else world.placeWires(P3.wpv);
         } else if (P3?.wpv) toast(P3.wpv.reason, true);
+        renderUI();
+        return;
+      }
+      if (P3?.zoop) {
+        let placed = 0;
+        for (const pt of P3.zoop) {
+          if (S.tool === "decor") {
+            const cell = [Math.floor(pt.x / CELL), Math.floor(pt.y / CELL) - 1, Math.floor(pt.z / CELL)];
+            const pv = world.decorPreview(S.decor, { cell, normal: [0, 1, 0], point: pt }, S.r);
+            if (pv.valid && world.placeDecor(pv, { group: "zoop" })) placed++;
+          } else {
+            const pv = world.piecePreview(S.piece, S.mat, pt, S.yaw, { snap: "grid" });
+            if (pv.valid && world.placePiece(pv, { group: "zoop" })) placed++;
+          }
+        }
+        toast(`Zoop placed ${placed}/${P3.zoop.length} \xB7 one undo step`);
+        roomToast();
         renderUI();
         return;
       }
@@ -6480,7 +6922,15 @@
         if (keys.has(" ")) cam.t.y += sp;
         if (keys.has("c")) cam.t.y = Math.max(0, cam.t.y - sp);
       }
+      if (!S.fp && !ptrs.size && (camVel.yaw || camVel.pitch)) {
+        const [dyaw, vy] = inertiaStep(camVel.yaw, dt), [dp, vp] = inertiaStep(camVel.pitch, dt);
+        cam.yaw += dyaw;
+        cam.pitch = clampPitch(cam.pitch + dp);
+        camVel.yaw = vy;
+        camVel.pitch = vp;
+      }
       updateCam();
+      view.setFloor(S.fp ? null : S.floor);
       view.setCutaway(S.fp ? "up" : S.cut, S.fp ? new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z) : cam.t, S.fp ? fp.yaw : cam.yaw);
       if (S.fp) preview(...centre());
       else if (mouse && !ptrs.size) preview(mouse.x, mouse.y);
@@ -6625,7 +7075,9 @@
       snap: "auto",
       corner: 0,
       gen: { theme: "tenement", size: [16, 12], floors: 1, seed: Math.random() * 1e6 | 0, markers: true },
-      vines: { on: true, level: 1, seed: 1 }
+      vines: { on: true, level: 1, seed: 1 },
+      floor: null,
+      zoop: false
     };
     const GEN_SIZES = [[12, 10], [16, 12], [20, 16]];
     const SNAPS = [["auto", "Auto snap"], ["point", "Ghost corner"], ["grid", "Grid"], ["free", "Free"]];
@@ -6648,6 +7100,13 @@
     }
     const rig = new DayNight({ THREE, scene, renderer, sun, hemi });
     const cam = { t: new THREE.Vector3(6, 1.2, 3), yaw: 0.62, pitch: 0.55, dist: 21 };
+    const camVel = { yaw: 0, pitch: 0, dist: 0 };
+    let camBookmark = null;
+    const BP = { data: null, pick: false, stamp: false, rot: 0 };
+    try {
+      BP.data = JSON.parse(localStorage.getItem("building-blueprint") || "null");
+    } catch {
+    }
     let toastT;
     const toast = (m, bad) => {
       const t = $("toast");
@@ -6844,7 +7303,12 @@
       ["Shift", "free placement, paint a whole surface, dig"],
       ["Ctrl-drag", "erase walls or wire"],
       ["Ctrl+Z, Ctrl+Y", "undo, redo"],
-      ["Right-drag, wheel", "look around, zoom"],
+      ["Right-drag, wheel", "orbit, zoom to cursor"],
+      ["Middle-drag", "pan (click copies)"],
+      ["PgUp / PgDn", "floor up / down"],
+      ["B / Shift+B", "snap to building / bookmark"],
+      ["Alt-drag", "zoop: row of decor/pieces"],
+      ["Y", "upgrade structure tier"],
       ["W A S D, Space, C", "move, up, down"],
       ["K", "walls up, cutaway, down"],
       ["I", "integrity view"],
@@ -6857,14 +7321,14 @@
     const row = (a, name, on, key = "") => `<button data-m="${a}"${on == null ? "" : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`;
     const POPS = {
       view: () => row("integ", "Integrity", view.integrity, "I") + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : "") + row("power", "Power", elec.overlay, "U") + row("vines", "Vines", S.vines.on, "V") + row("light", "Lighting panel", S.light),
-      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofClear", "Remove roofs") + row("comfort", "Use nearest comfort item") + row("showcase", "Generate showcase building") + row("validate", "Validate building") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
+      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofClear", "Remove roofs") + row("comfort", "Use nearest comfort item") + row("showcase", "Generate showcase building") + row("validate", "Validate building") + "<hr>" + row("bpCopy", "Copy blueprint (click building)") + row("bpStamp", BP.data ? `Stamp blueprint: ${esc(BP.data.name)}` : "Stamp blueprint (copy one first)") + row("bpRotate", `Blueprint rotation ${BP.rot * 90}\xB0`) + row("bpDownload", "Download blueprint JSON") + row("bpImport", "Import blueprint JSON") + row("upgrade", "Upgrade structure tier (Y)") + row("floorUp", `Floor: ${S.floor == null ? "all" : S.floor + 1} (PgUp/PgDn)`) + row("snapCam", "Snap camera to building (B)") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
       stats: () => {
         const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
         return `<b>World totals</b><dl>${dl("Blocks", s.cells) + dl("Walls", s.walls) + dl("Pieces", s.pieces) + dl("Decor", s.decor) + dl("Power supply", `${Math.round(pw.s).toLocaleString()} W`) + dl("Power demand", `${Math.round(pw.d).toLocaleString()} W`) + dl("Wire", `${(s.wires + s.wired) * CELL} m`) + dl("Comfort items (use-based)", s.comfortItems) + dl("Resource cost", "wood 0 \xB7 stone 0 \xB7 iron 0 \xB7 thatch 0") + dl("Stockpile", `wood ${s.stockpile.wood} \xB7 stone ${s.stockpile.stone} \xB7 iron ${s.stockpile.iron} \xB7 thatch ${s.stockpile.thatch}`)}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join("")}</dl>`;
       },
       validate: () => {
         const v = validateBuilding(world), li = (t, c) => `<dt style="color:${c}">${c === "var(--bad)" ? "\u2715" : "\u26A0"}</dt><dd>${esc(t)}</dd>`;
-        return `<b>Validate building</b><dl>${dl2("Structures", v.stats.components) + dl2("Prop tris", v.stats.propTris.toLocaleString()) + dl2("Draws (est.)", v.stats.draws) + dl2("Roofs", v.stats.roofs) + dl2("Comfort items", v.stats.comfortItems)}</dl>` + (v.issues.length || v.warnings.length ? `<hr><dl>${v.issues.map((t) => li(t, "var(--bad)")).join("") + v.warnings.map((t) => li(t, "#e8b34b")).join("")}</dl>` : "<hr><p>All checks pass.</p>");
+        return `<b>Validate building</b><dl>${dl2("Structures", v.stats.components) + dl2("Prop tris", v.stats.propTris.toLocaleString()) + dl2("Draws (est.)", v.stats.draws) + dl2("Roofs", v.stats.roofs) + dl2("Comfort items", v.stats.comfortItems) + dl2("Rooms", v.rooms.length ? roomSummary(v.rooms) : "none")}</dl>` + (v.issues.length || v.warnings.length ? `<hr><dl>${v.issues.map((t) => li(t, "var(--bad)")).join("") + v.warnings.map((t) => li(t, "#e8b34b")).join("")}</dl>` : "<hr><p>All checks pass.</p>");
       },
       keys: () => `<b>Shortcuts</b><dl class="keys">${SHORTCUTS.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`
     };
@@ -6911,6 +7375,39 @@
       validate: () => {
         ui.pop = "validate";
       },
+      bpCopy: () => {
+        ui.pop = null;
+        BP.pick = true;
+        BP.stamp = false;
+        status("Click a building to copy it as a blueprint");
+      },
+      bpStamp: () => {
+        ui.pop = null;
+        if (!BP.data) return toast("Copy a blueprint first", true);
+        BP.stamp = true;
+        BP.pick = false;
+        status("Click ground to stamp \xB7 Q/E rotates \xB7 Esc cancels");
+      },
+      bpRotate: () => {
+        BP.rot = (BP.rot + 1) % 4;
+      },
+      bpDownload: () => {
+        ui.pop = null;
+        downloadBlueprint();
+      },
+      bpImport: () => {
+        ui.pop = null;
+        importBlueprint();
+      },
+      upgrade: () => {
+        ui.pop = null;
+        upgradeHovered();
+      },
+      floorUp: () => cycleFloor(1),
+      snapCam: () => {
+        ui.pop = null;
+        snapCamera();
+      },
       showcase: () => {
         ui.pop = null;
         const c = buildShowcase(world);
@@ -6922,6 +7419,7 @@
       }
     };
     const comfortBuff = new ComfortBuff();
+    let lastRoomCount = 0;
     $("pop").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-m]");
       if (b) {
@@ -6997,7 +7495,7 @@
     };
     const EL_HINT = { wire: HINT.electric, wired: "Click a wall or block to run cable inside it \xB7 Shift = whole wall \xB7 Ctrl = strip", device: "Click a floor, wall or ceiling to place the device", use: "Click a switch, breaker, button, generator or light to use it" };
     const netText = (n) => n ? ` \xB7 network ${Math.round(n.supply)}/${Math.round(n.demand)} W ${n.status}` : "";
-    const dragTool = () => !EX.pick && !sampling && (S.tool === "wall" || S.tool === "room" || S.tool === "electric" && S.el.mode === "wire");
+    const dragTool = () => !EX.pick && !BP.pick && !BP.stamp && !sampling && (S.tool === "wall" || S.tool === "room" || S.tool === "electric" && S.el.mode === "wire" || mods.alt && (S.tool === "decor" || S.tool === "piece"));
     world.on("change", (e) => {
       renderStats();
       if (e.terrain?.size || e.terrainAll) placeTrees();
@@ -7082,7 +7580,7 @@
     const wallSide = (h) => h.normal[0] + h.normal[2] > 0 ? 1 : 0;
     const target = (h) => h && [h.cell[0] + h.normal[0], h.cell[1] + h.normal[1], h.cell[2] + h.normal[2]];
     const faceR = (h) => h && h.normal[0] !== 0 ? 1 : 0;
-    let drag = null, sampling = false, lastKey = "", lastPrev = null, mods = { shift: false, ctrl: false };
+    let drag = null, sampling = false, lastKey = "", lastPrev = null, mods = { shift: false, ctrl: false, alt: false };
     let stroke = null;
     let mouse = null, keys = /* @__PURE__ */ new Set(), ptrs = /* @__PURE__ */ new Map(), pinch = null, touchDrag = false;
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -7095,6 +7593,7 @@
       if (S.fp) {
         mods.shift = e.shiftKey;
         mods.ctrl = e.ctrlKey || e.metaKey;
+        mods.alt = e.altKey;
         try {
           canvas.setPointerCapture(e.pointerId);
         } catch {
@@ -7105,6 +7604,7 @@
       canvas.setPointerCapture(e.pointerId);
       mods.shift = e.shiftKey;
       mods.ctrl = e.ctrlKey || e.metaKey;
+      mods.alt = e.altKey;
       const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, b: e.button, moved: false, touch: e.pointerType !== "mouse" };
       ptrs.set(e.pointerId, p);
       if (ptrs.size === 2) {
@@ -7124,6 +7624,7 @@
     canvas.addEventListener("pointermove", (e) => {
       mods.shift = e.shiftKey;
       mods.ctrl = e.ctrlKey || e.metaKey;
+      mods.alt = e.altKey;
       if (S.fp) {
         fpMove(e);
         return;
@@ -7153,8 +7654,11 @@
       }
       if ((p.b === 2 || p.touch && p.moved && !touchDrag) && ptrs.size === 1) {
         cam.yaw -= dx * 6e-3;
-        cam.pitch = Math.min(1.45, Math.max(0.08, cam.pitch + dy * 5e-3));
+        cam.pitch = clampPitch(cam.pitch + dy * 5e-3);
+        camVel.yaw = -dx * 6e-3 * 60;
+        camVel.pitch = dy * 5e-3 * 60;
       }
+      if (p.b === 1 && p.moved && ptrs.size === 1) pan(-dx * 0.02 * cam.dist / 17, dy * 0.02 * cam.dist / 17);
     });
     const up = (e) => {
       if (S.fp) {
@@ -7225,7 +7729,13 @@
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
       if (S.fp) return;
-      cam.dist = Math.min(80, Math.max(4, cam.dist * Math.exp(e.deltaY * 1e-3)));
+      const before = cam.dist, after = clampDist(cam.dist * Math.exp(e.deltaY * 1e-3));
+      const h = pick(e.clientX, e.clientY);
+      if (h?.point && after < before) {
+        const t = zoomTarget(cam.t, h.point, before, after);
+        cam.t.set(t.x, t.y, t.z);
+      }
+      cam.dist = after;
     }, { passive: false });
     addEventListener("keydown", (e) => {
       if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
@@ -7238,6 +7748,7 @@
       const k = e.key.toLowerCase();
       mods.shift = e.shiftKey;
       mods.ctrl = e.ctrlKey || e.metaKey;
+      mods.alt = e.altKey;
       lastKey = "";
       if (mods.ctrl && k === "z") {
         e.preventDefault();
@@ -7251,8 +7762,34 @@
       }
       if (mods.ctrl) return;
       keys.add(k);
-      if (k === "q") rotate(1);
-      if (k === "e") rotate(-1);
+      if (BP.stamp && (k === "q" || k === "e")) {
+        BP.rot = (BP.rot + (k === "q" ? 1 : 3)) % 4;
+        lastKey = "";
+      } else {
+        if (k === "q") rotate(1);
+        if (k === "e") rotate(-1);
+      }
+      if (k === "pageup") {
+        e.preventDefault();
+        cycleFloor(1);
+      }
+      if (k === "pagedown") {
+        e.preventDefault();
+        cycleFloor(-1);
+      }
+      if (k === "y") upgradeHovered();
+      if (k === "b" && e.shiftKey) {
+        camBookmark = { t: cam.t.clone(), yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist };
+        toast("Camera bookmark saved");
+      } else if (k === "b") {
+        if (camBookmark) {
+          cam.t.copy(camBookmark.t);
+          cam.yaw = camBookmark.yaw;
+          cam.pitch = camBookmark.pitch;
+          cam.dist = camBookmark.dist;
+          toast("Camera bookmark");
+        } else snapCamera();
+      }
       if (k === "i") toggleIntegrity();
       if (k === "/") {
         e.preventDefault();
@@ -7281,6 +7818,8 @@
           renderPop();
         }
         if (sampling) setSampling(false);
+        BP.pick = BP.stamp = false;
+        view.footprintAt(null);
         drag = null;
         touchDrag = false;
         view.ghostCells(null);
@@ -7300,6 +7839,7 @@
       keys.delete(e.key.toLowerCase());
       mods.shift = e.shiftKey;
       mods.ctrl = e.ctrlKey || e.metaKey;
+      mods.alt = e.altKey;
       lastKey = "";
     });
     addEventListener("blur", () => keys.clear());

@@ -356,9 +356,9 @@ export class BuildWorld {
     this._settle();
     return this._commit();
   }
-  replace(items, m) {
-    this._begin('replace');
-    for (const it of items) { const k = keyOf(it), c = this.node(k); if (c && c.m !== m) this._set(k, isP(k) ? { ...this._pieceData(c), m } : { ...c, m }); }
+  replace(items, m, { group = null } = {}) {
+    this._begin('replace', group);
+    for (const it of items) { const k = typeof it === 'string' || typeof it === 'number' ? it : keyOf(it), c = this.node(k); if (c && c.m !== m) this._set(k, isP(k) ? { ...this._pieceData(c), m } : { ...c, m }); }
     this._settle();
     return this._commit();
   }
