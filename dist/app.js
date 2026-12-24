@@ -40,23 +40,23 @@
     };
   }
   var DECOR = {
-    table: { name: "Table", rule: "floor", fp: [2, 2], h: 0.78, surface: 0.78, price: 40 },
-    chair: { name: "Chair", rule: "floor", fp: [1, 1], h: 0.95, price: 20 },
-    bed: { name: "Bed", rule: "floor", fp: [2, 4], h: 0.6, price: 90 },
+    table: { name: "Table", rule: "floor", fp: [2, 2], h: 0.78, surface: 0.78, price: 40, comfort: 1, use: "eat" },
+    chair: { name: "Chair", rule: "floor", fp: [1, 1], h: 0.95, price: 20, comfort: 1, use: "sit" },
+    bed: { name: "Bed", rule: "floor", fp: [2, 4], h: 0.6, price: 90, comfort: 3, use: "sleep" },
     chest: { name: "Chest", rule: "floor", fp: [2, 1], h: 0.5, surface: 0.5, price: 35 },
     barrel: { name: "Barrel", rule: "floor", fp: [1, 1], h: 0.9, surface: 0.9, price: 15 },
-    bookshelf: { name: "Bookshelf", rule: "floor", fp: [2, 1], h: 1.9, price: 60 },
-    rug: { name: "Rug", rule: "floor", fp: [4, 3], h: 0.02, flat: true, price: 30 },
-    hearth: { name: "Hearth", rule: "floor", fp: [2, 2], h: 1, price: 80, glow: "#ff8a2a" },
+    bookshelf: { name: "Bookshelf", rule: "floor", fp: [2, 1], h: 1.9, price: 60, comfort: 1, use: "read" },
+    rug: { name: "Rug", rule: "floor", fp: [4, 3], h: 0.02, flat: true, price: 30, comfort: 1, use: "sit" },
+    hearth: { name: "Hearth", rule: "floor", fp: [2, 2], h: 1, price: 80, glow: "#ff8a2a", comfort: 2, use: "warm" },
     workbench: { name: "Workbench", rule: "floor", fp: [3, 2], h: 0.9, surface: 0.9, price: 50 },
     fern: { name: "Potted fern", rule: "floor", fp: [1, 1], h: 0.9, price: 15 },
     torch: { name: "Torch", rule: "wall", h: 0.5, price: 5, glow: "#ffb35c" },
-    banner: { name: "Banner", rule: "wall", h: 1.4, price: 25 },
-    painting: { name: "Painting", rule: "wall", h: 0.6, price: 45 },
+    banner: { name: "Banner", rule: "wall", h: 1.4, price: 25, comfort: 1, use: "admire" },
+    painting: { name: "Painting", rule: "wall", h: 0.6, price: 45, comfort: 1, use: "admire" },
     wallshelf: { name: "Wall shelf", rule: "wall", h: 0.1, surface: 0.04, price: 20 },
     lantern: { name: "Lantern", rule: "ceiling", h: 0.55, price: 20, glow: "#ffd27a" },
     chandelier: { name: "Chandelier", rule: "ceiling", h: 0.7, price: 70, glow: "#ffd27a" },
-    candle: { name: "Candle", rule: "surface", r: 0.05, h: 0.2, price: 3, glow: "#ffcf6b" },
+    candle: { name: "Candle", rule: "surface", r: 0.05, h: 0.2, price: 3, glow: "#ffcf6b", comfort: 1, use: "warm" },
     mug: { name: "Mug", rule: "surface", r: 0.06, h: 0.12, price: 2 },
     books: { name: "Books", rule: "surface", r: 0.13, h: 0.15, price: 6 },
     pot: { name: "Small plant", rule: "surface", r: 0.1, h: 0.3, price: 5 },
@@ -898,6 +898,13 @@
           if (k < 0) push(V((b[0] + b[3]) / 2, b[4], (b[2] + b[5]) / 2));
         }
       }
+      for (const d of this.decor.values()) {
+        const def = this.decorDefs[d.type];
+        if (!def?.fp) continue;
+        const [w, dd] = d.r & 1 ? [def.fp[1], def.fp[0]] : def.fp;
+        for (const X of [d.pos.x - w * CELL / 2, d.pos.x + w * CELL / 2])
+          for (const Z of [d.pos.z - dd * CELL / 2, d.pos.z + dd * CELL / 2]) push(V(X, d.pos.y, Z));
+      }
       return out.sort((a, b) => dist(a, p) - dist(b, p));
     }
     /**
@@ -974,7 +981,21 @@
         const onTop = hit.ground || hit.piece;
         const y0 = onTop ? Math.floor((hit.point.y + 0.01) / CELL) : hy + 1, [w, d] = r & 1 ? [def.fp[1], def.fp[0]] : def.fp;
         const cx = onTop ? Math.floor(hit.point.x / CELL) : hx, cz = onTop ? Math.floor(hit.point.z / CELL) : hz;
-        const x0 = cx - Math.floor(w / 2), z0 = cz - Math.floor(d / 2), host = [], occ = [];
+        let x0 = cx - Math.floor(w / 2), z0 = cz - Math.floor(d / 2);
+        const host = [], occ = [];
+        let snappedTo = null;
+        if (hit.point) {
+          const pts = this.snapPointsNear({ x: hit.point.x, y: hit.point.y, z: hit.point.z }, 0.3);
+          outer: for (const t of pts) for (const [ox, oz] of [[0, 0], [w, 0], [0, d], [w, d]]) {
+            const nx2 = Math.round(t.x / CELL) - ox, nz2 = Math.round(t.z / CELL) - oz;
+            if (Math.abs(nx2 - x0) <= 1 && Math.abs(nz2 - z0) <= 1 && (nx2 !== x0 || nz2 !== z0)) {
+              x0 = nx2;
+              z0 = nz2;
+              snappedTo = t;
+              break outer;
+            }
+          }
+        }
         const layers = def.flat ? 0 : Math.ceil(def.h / CELL - 1e-6);
         for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) {
           if (!onTop) {
@@ -994,7 +1015,7 @@
         const py = onTop ? hit.point.y : y0 * CELL;
         const pos = { x: (x0 + w / 2) * CELL, y: py, z: (z0 + d / 2) * CELL };
         const bounds = def.surface != null ? { minx: x0 * CELL + 0.04, maxx: (x0 + w) * CELL - 0.04, minz: z0 * CELL + 0.04, maxz: (z0 + d) * CELL - 0.04, top: pos.y + def.surface } : null;
-        return { valid: true, type, r, pos, yaw: r * Math.PI / 2, occ, host: { cells: host }, bounds, cost: def.price };
+        return { valid: true, type, r, pos, yaw: r * Math.PI / 2, occ, host: { cells: host }, bounds, cost: def.price, snappedTo };
       }
       if (def.rule === "wall" && hit.edge) {
         const [ex, ey, ez, a] = hit.edge, front = a === 0 ? [ex, ey, nz > 0 ? ez : ez - 1] : [nx > 0 ? ex : ex - 1, ey, ez];
@@ -1323,7 +1344,7 @@
       let wired = 0;
       for (const [, c] of this.nodes()) if (c.e) wired++;
       cost += (this.wires.size + wired) * WIRE_PRICE;
-      return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost, propTris, propCount };
+      return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost, propTris, propCount, resources: { wood: 0, stone: 0, iron: 0, thatch: 0 }, comfortItems: [...this.decor.values()].filter((d) => this.decorDefs[d.type]?.comfort).length };
     }
     // ================= persistence =================
     serialize({ terrain = true } = {}) {
@@ -1420,7 +1441,7 @@
     quad(B, C, D, A);
     return { positions: tris, rise, tris: tris.length / 9 };
   }
-  function roofOverCells(cells, CELL2, { kind = "gable", pitch = 45, color = "#8a5a33" } = {}) {
+  function roofOverCells(cells, CELL2, { kind = "gable", pitch = 45, color = "#c9a75a" } = {}) {
     if (!cells.length) return null;
     let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9, top = -1e9;
     for (const [x, y, z] of cells) {
@@ -1433,14 +1454,37 @@
     return { kind, x0: x0 * CELL2, z0: z0 * CELL2, x1: (x1 + 1) * CELL2, z1: (z1 + 1) * CELL2, y: (top + 1) * CELL2, pitch, overhang: 0.3, color };
   }
 
+  // core/comfort.js
+  var COMFORT_VERBS = { sit: "Sit", sleep: "Sleep", warm: "Warm up", eat: "Eat", read: "Read", admire: "Admire" };
+  function useComfort(def, secondsUsed = 10) {
+    if (!def?.comfort) return null;
+    const level = def.comfort;
+    return {
+      verb: def.use || "sit",
+      level,
+      // rested minutes: base per level, capped by time actually spent using it
+      restedMinutes: Math.min(level * 5, Math.floor(secondsUsed / 2) + level),
+      staminaRegenMul: 1 + level * 0.1
+    };
+  }
+  function comfortItems(world) {
+    const out = [];
+    for (const d of world.decor.values()) {
+      const def = world.decorDefs[d.type];
+      if (def?.comfort) out.push({ id: d.id, type: d.type, name: def.name, comfort: def.comfort, use: def.use || "sit", pos: d.pos });
+    }
+    return out;
+  }
+
   // core/props.js
-  var P = (name, file, fp, h, tris, price) => ({
+  var P = (name, file, fp, h, tris, price, comfort = 0, use = "sit") => ({
     name,
     rule: "floor",
     fp,
     h,
     price,
     group: "dungeon",
+    ...comfort ? { comfort, use } : {},
     model: `assets/props/dungeon/${file}`,
     scale: 0.5,
     tris,
@@ -1452,14 +1496,14 @@
     propBarrel: P("Dungeon barrel", "kaykit-barrel_small.glb", [1, 1], 0.51, 207, 15),
     propCrate: P("Dungeon crate", "kaykit-box_large.glb", [2, 2], 0.75, 188, 20),
     propTrunk: P("Dungeon trunk", "kaykit-trunk_medium_B.glb", [1, 1], 0.36, 148, 25),
-    propTableLong: P("Long table", "kaykit-table_long.glb", [2, 4], 0.5, 280, 50),
-    propChair: P("Dungeon chair", "kaykit-chair.glb", [1, 1], 0.61, 294, 20),
+    propTableLong: P("Long table", "kaykit-table_long.glb", [2, 4], 0.5, 280, 50, 1, "eat"),
+    propChair: P("Dungeon chair", "kaykit-chair.glb", [1, 1], 0.61, 294, 20, 1, "sit"),
     propShelf: P("Dungeon shelf", "kaykit-shelf_large.glb", [2, 1], 0.23, 76, 30),
-    propBed: P("Dungeon bed", "kaykit-bed_decorated.glb", [3, 4], 0.85, 1410, 90),
+    propBed: P("Dungeon bed", "kaykit-bed_decorated.glb", [3, 4], 0.85, 1410, 90, 3, "sleep"),
     propKeg: P("Dungeon keg", "kaykit-keg.glb", [2, 2], 1.03, 807, 35),
     propCoinStack: P("Coin stack", "kaykit-coin_stack_large.glb", [2, 2], 0.58, 1776, 200),
-    propStool: P("Dungeon stool", "kaykit-stool.glb", [1, 1], 0.25, 172, 10),
-    propCandles: P("Triple candles", "kaykit-candle_triple.glb", [1, 1], 0.44, 198, 8)
+    propStool: P("Dungeon stool", "kaykit-stool.glb", [1, 1], 0.25, 172, 10, 1, "sit"),
+    propCandles: P("Triple candles", "kaykit-candle_triple.glb", [1, 1], 0.44, 198, 8, 1, "warm")
   };
   function withDungeonProps(decor, on = true) {
     return on ? { ...decor, ...DUNGEON_PROPS } : decor;
@@ -3225,7 +3269,7 @@
         const geo = new this.T.BufferGeometry();
         geo.setAttribute("position", new this.T.Float32BufferAttribute(positions, 3));
         geo.computeVertexNormals();
-        const m = new this.T.Mesh(geo, new this.T.MeshStandardMaterial({ color: r.color || "#8a5a33", roughness: 0.9, flatShading: true, side: this.T.DoubleSide }));
+        const m = new this.T.Mesh(geo, new this.T.MeshStandardMaterial({ color: r.color || "#c9a75a", roughness: 0.9, flatShading: true, side: this.T.DoubleSide }));
         m.castShadow = m.receiveShadow = true;
         this._roofGroup.add(m);
       }
@@ -3376,6 +3420,7 @@
       this.decorDirty = false;
     }
     ghostDecorAt(pv, type) {
+      this.snapMarkers(pv && pv.near ? pv : null);
       if (!pv || !type) {
         if (this.ghostDecor) this.ghostDecor.visible = false;
         return;
@@ -5196,7 +5241,15 @@
         if (it.thumb) thumb(b.firstChild, it.thumb());
       });
     }, addRoof = function(kind) {
-      const cells = [...world.cells.keys()].map(unK);
+      const seen = /* @__PURE__ */ new Set();
+      let best = [];
+      for (const k of world.cells.keys()) {
+        if (seen.has(k)) continue;
+        const comp = connectedStructure(world, k);
+        for (const c of comp) seen.add(c);
+        if (comp.size > best.length) best = [...comp];
+      }
+      const cells = best.filter((k) => k >= 0 && world.cells.get(k)?.m !== "thatch").map(unK);
       const roof = roofOverCells(cells, CELL, { kind, pitch: S.roofPitch || 45 });
       if (!roof) {
         toast("Build some walls first");
@@ -5206,6 +5259,12 @@
       view.dirty = true;
       ui.pop = null;
       toast(`${kind} roof ${roof.pitch}\xB0 \u2014 smooth prism, one mesh`);
+    }, useNearestComfort = function() {
+      const items = comfortItems(world);
+      if (!items.length) return toast("No comfort items placed \u2014 chair, bed, hearth\u2026");
+      items.sort((a, b) => Math.hypot(a.pos.x - cam.t.x, a.pos.z - cam.t.z) - Math.hypot(b.pos.x - cam.t.x, b.pos.z - cam.t.z));
+      const it = items[0], buff = useComfort(world.decorDefs[it.type], 20);
+      toast(`${COMFORT_VERBS[buff.verb]}: ${it.name} \xB7 comfort ${buff.level} \xB7 rested ${buff.restedMinutes} min \xB7 stamina regen \xD7${buff.staminaRegenMul.toFixed(1)}`);
     }, toggleIntegrity = function() {
       view.setIntegrity(!view.integrity);
       if (view.integrity && elec.overlay) elec.setOverlay(false);
@@ -5857,6 +5916,11 @@
         if (!pv.pos && !pv.valid) {
           status(pv.reason, true);
           return lastPrev = P3;
+        }
+        if (pv?.pos) {
+          pv.near = world.snapPointsNear(pv.pos, 1.2);
+          pv.snapMode = "auto";
+          pv.target = pv.snappedTo || null;
         }
         view.ghostDecorAt(pv, S.decor);
         status(pv.valid ? `${world.decorDefs[S.decor].name} \xB7 cost ${pv.cost}` : pv.reason, !pv.valid);
@@ -6594,10 +6658,10 @@
     const row = (a, name, on, key = "") => `<button data-m="${a}"${on == null ? "" : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`;
     const POPS = {
       view: () => row("integ", "Integrity", view.integrity, "I") + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : "") + row("power", "Power", elec.overlay, "U") + row("vines", "Vines", S.vines.on, "V") + row("light", "Lighting panel", S.light),
-      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofClear", "Remove roofs") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
+      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofClear", "Remove roofs") + row("comfort", "Use nearest comfort item") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
       stats: () => {
         const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-        return `<b>World totals</b><dl>${dl("Blocks", s.cells) + dl("Walls", s.walls) + dl("Pieces", s.pieces) + dl("Decor", s.decor) + dl("Power supply", `${Math.round(pw.s).toLocaleString()} W`) + dl("Power demand", `${Math.round(pw.d).toLocaleString()} W`) + dl("Wire", `${(s.wires + s.wired) * CELL} m`)}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join("")}</dl>`;
+        return `<b>World totals</b><dl>${dl("Blocks", s.cells) + dl("Walls", s.walls) + dl("Pieces", s.pieces) + dl("Decor", s.decor) + dl("Power supply", `${Math.round(pw.s).toLocaleString()} W`) + dl("Power demand", `${Math.round(pw.d).toLocaleString()} W`) + dl("Wire", `${(s.wires + s.wired) * CELL} m`) + dl("Comfort items (use-based)", s.comfortItems) + dl("Resources", "wood 0 \xB7 stone 0 \xB7 iron 0 \xB7 thatch 0")}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join("")}</dl>`;
       },
       keys: () => `<b>Shortcuts</b><dl class="keys">${SHORTCUTS.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`
     };
@@ -6635,6 +6699,10 @@
         view.dirty = true;
         ui.pop = null;
         toast("Roofs removed");
+      },
+      comfort: () => {
+        ui.pop = null;
+        useNearestComfort();
       }
     };
     $("pop").addEventListener("click", (e) => {

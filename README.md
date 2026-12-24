@@ -230,3 +230,17 @@ mesh / <=12 tris per roof — low-poly without voxel steps. Roof records
 field; old readers ignore it. Pitch doubles as movement data for game adapters
 (30 walkable, 45 slide, 60 wall). Manual slope pieces for custom roofs are the
 planned follow-up; generator output is the same record either way.
+
+## Snap points, comfort, resources
+
+Pieces already snapped (auto/point/grid/free, Tab + Z/X, cyan/yellow/green markers).
+Decor now snaps too: footprint corners are world snap points, floor decor aligns a
+corner to a nearby snap point, and the ghost shows the same markers.
+
+Comfort is by USE, not radius: chair/stool/rug = sit, bed = sleep, hearth/candles =
+warm, table = eat, bookshelf = read, banner/painting = admire. Standing nearby does
+nothing; using the item grants rested minutes + stamina regen scaled by comfort level
+and time spent (`core/comfort.js`). Menu -> Use nearest comfort item demos it.
+
+Resource costs (`wood/stone/iron/thatch`) exist on every def via `resourceCost()` and
+in World totals — all zero for now, fill in per-def `resources` when a game turns them on.

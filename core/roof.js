@@ -32,7 +32,7 @@ export function roofGeometry({ kind = 'gable', x0, z0, x1, z1, y, pitch = 45, ov
 }
 
 /** Roof over a cell footprint: bounds in cells -> roof record at wall-top height. */
-export function roofOverCells(cells, CELL, { kind = 'gable', pitch = 45, color = '#8a5a33' } = {}) {
+export function roofOverCells(cells, CELL, { kind = 'gable', pitch = 45, color = '#c9a75a' } = {}) {
   if (!cells.length) return null;
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9, top = -1e9;
   for (const [x, y, z] of cells) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); top = Math.max(top, y); }

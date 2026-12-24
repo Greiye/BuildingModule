@@ -303,7 +303,7 @@ export class ThreeBuildAdapter {
       const geo = new this.T.BufferGeometry();
       geo.setAttribute('position', new this.T.Float32BufferAttribute(positions, 3));
       geo.computeVertexNormals();   // non-indexed => flat shading, clean low-poly facets
-      const m = new this.T.Mesh(geo, new this.T.MeshStandardMaterial({ color: r.color || '#8a5a33', roughness: 0.9, flatShading: true, side: this.T.DoubleSide }));
+      const m = new this.T.Mesh(geo, new this.T.MeshStandardMaterial({ color: r.color || '#c9a75a', roughness: 0.9, flatShading: true, side: this.T.DoubleSide }));
       m.castShadow = m.receiveShadow = true;
       this._roofGroup.add(m);
     }
@@ -405,6 +405,7 @@ export class ThreeBuildAdapter {
     this.decorDirty = false;
   }
   ghostDecorAt(pv, type) {
+    this.snapMarkers(pv && pv.near ? pv : null);
     if (!pv || !type) { if (this.ghostDecor) this.ghostDecor.visible = false; return; }
     if (this.ghostDecorType !== type) {
       if (this.ghostDecor) this.scene.remove(this.ghostDecor);
