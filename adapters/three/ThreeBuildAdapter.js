@@ -83,7 +83,7 @@ export class ThreeBuildAdapter {
       for (const sd of [-1, 1]) parts.push({ size: [0.12, 0.28, def.size[2]], pos: [sd * (w / 2 - 0.06), -0.06, 0], pitch: def.pitch });
       return parts;
     }
-    return [{ size: def.size, pos: def.offset || [0, 0, 0], pitch: def.pitch || 0 }];
+    return [{ size: def.size, pos: def.offset || [0, 0, 0], pitch: def.pitch || 0, round: def.round }];
   }
   _pieceMat(m) {
     const def = this.world.mats[m];
@@ -93,7 +93,13 @@ export class ThreeBuildAdapter {
   makePiece(defId, material) {
     const T = this.T, g = new T.Group(), def = this.world.pieceDefs[defId];
     for (const p of this._pieceParts(def)) {
-      const mesh = new T.Mesh(new T.BoxGeometry(...p.size), material);
+      let geo;
+      if (p.round) {   // a cylinder along x or y
+        const [x, y, z] = p.size;
+        geo = new T.CylinderGeometry(z / 2, z / 2, p.round === 'x' ? x : y, z > 2 ? 48 : 20);
+        if (p.round === 'x') geo.rotateZ(Math.PI / 2);
+      } else geo = new T.BoxGeometry(...p.size);
+      const mesh = new T.Mesh(geo, material);
       mesh.position.set(...p.pos); mesh.rotation.x = p.pitch || 0; mesh.castShadow = mesh.receiveShadow = true; g.add(mesh);
     }
     return g;

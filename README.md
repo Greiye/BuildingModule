@@ -30,9 +30,43 @@ adapters/three/  ThreeBuildAdapter (everything visual), ThreePawn (GLB humanoid,
                  ThreeElectric (wires, device animation, power view), deviceMeshes (device models)
 assets/          soldier.gltf.json (glTF with embedded textures; source FBX + PNGs in assets/source)
 demo/seed.js     starter world
+demo/parkour.js  parkour yard
 index.html       sandbox
-tests/           node --test (43 tests)
+tests/           node --test
 ```
+
+## Parkour obstacles (Parkour-Movement)
+
+The **Block** tool has a Parkour group, sized to the agility table of the [Parkour-Movement](https://github.com/Greiye/Parkour-Movement) module (8 is a normal person):
+
+| Stamp | Size (w × h × d) | For |
+|---|---|---|
+| `lowWall` Low wall 1 m | 2 × 1 × 0.5 m | Vault, agility 8 |
+| `vaultBox` Vault box | 2 × 1 × 1 m | Long vault, 8 |
+| `midWall` Wall 2 m | 2 × 2 × 0.5 m | Jump and pull up, 8 |
+| `highWall` High wall 4 m | 2 × 4 × 0.5 m | Run up it and grab the top, 10 |
+| `ledgeWall` Ledge wall 6 m | 2 × 6 × 1 m | Hand slots at 3 and 4.5 m, 10 |
+| `runWall` Run wall 6 m | 6 × 3 × 0.5 m | Wall-run, 11 |
+| `slideGate` Slide gate | 3 × 2 × 0.5 m, 1 m gap | Slide, 7, or crawl |
+| `vaultWindow` Vault window | 3 × 3.5 × 0.5 m, sill at 1 m | Dive through, 8 |
+| `post` Post 1 m | 0.5 × 1 × 0.5 m | Precision jump, 8 |
+
+The **Piece** tool has a Parkour group for what blocks can't do. All of them go onto ordinary buildings:
+
+| Piece | Size | For |
+|---|---|---|
+| `balanceBeam` Balance beam 4 m | 0.2 m thick | Balancing, 8. The plain 2 m beam works too; beams end to end count as one |
+| `bar` Swing bar 2 m | 0.08 m thick | Swinging, 9 |
+| `pipe` Pipe 4 m | 0.12 m thick | Hanging along it, or balancing on top |
+| `climbPole` Climbing pole 3 m | 0.08 m thick | Climbing, for example as a drainpipe. End it 2.5 m or more above a roof to leap onto it |
+| `handhold` Handhold 2 m | 0.2 × 0.3 m | Its back goes against a wall. Put the last one level with the roof edge |
+| `log` Log 2 m | 0.8 m thick | Vaulting, 8 |
+| `roundTower` Round tower 4 m | 3 m tall | Shimmying round the rim |
+| `zipLine` Zip line 8 m | drops 2 m | Riding down. Snap several end to end, and start it 2 to 2.5 m above the ledge you jump from. Iron needs iron or the ground to hang on |
+
+A Wall 2×2 turned with the rotate key makes a slanted wall to kick off.
+
+The stamps are plain blocks, so saves and building files keep their format and Iron Sparrow loads them as they are. It leaves out the Parkour pieces until its `PIECE_SIZE` list (`src/world/grid/prefab.js`) has them. **Parkour yard** (under the stats) loads a sample course, `npm run parkour-yard -- <file or folder>` writes it as a building file, and Parkour-Movement's `addons/building_module` loads building files in Godot. Drop an exported file on that demo's window to run through your own building.
 
 ## Snap modes (pieces)
 

@@ -196,11 +196,11 @@ function _try(o, theme, floors) {
   game.entrance = { x: (entrance.cell[0] + 0.5) * CELL, y: (s0.y + 1) * CELL, z: (entrance.cell[1] + 0.5) * CELL, side: entrance.side };
   let landing = null;
   if (floors === 2) {
-    // solid block stair along the south face, rising east, to a door on the upper storey
+    // solid block stair along the south face, rising east from one 0.5 m step, to a door on the upper storey
     const sx = x0, sz = z1 + 1, top = levelY(1), stair = [];
-    for (let i = 0; i <= H + 1; i++) for (let k = base; k <= base + 1 + Math.min(i, H); k++) for (const dz of [0, 1]) stair.push([sx + i, k, sz + dz]);
+    for (let i = 0; i <= H + 2; i++) for (let k = base; k <= base + Math.min(i, H + 1); k++) for (const dz of [0, 1]) stair.push([sx + i, k, sz + dz]);
     if (!world.place(stair, mats.trim).valid) return null;
-    const dc = sx + H + 1;
+    const dc = sx + H + 2;
     world.carve(world.edgeRun([dc, top + 1, z1 + 1, 0], 2, 4));
     for (const t of [dc - 1, dc]) storeys[1].reserved.add(K(t, top + 1, z1));
     landing = [dc, z1];

@@ -30,7 +30,26 @@ export const STAMPS = {
   roof:   { name: 'Roof slope', size: [4, 4, 4], fn: (x, y, z) => y === z || y === z - 1 },
   door:   { name: 'Door 1×2',  size: [2, 4, 1] },
   window: { name: 'Window 1×1', size: [2, 2, 1] },
+  ...PARKOUR_STAMPS(),
 };
+
+// Obstacles sized to the Parkour-Movement module's agility table. `moves` says what each is for and the agility
+// rating it needs (8 is a normal person). They are plain 0.5 m blocks, so every reader of the save and building
+// files, Iron Sparrow's included, loads them without knowing these names.
+function PARKOUR_STAMPS() {
+  const p = (name, size, moves, fn) => ({ name, size, group: 'parkour', moves, ...(fn ? { fn } : {}) });
+  return {
+    lowWall:     p('Low wall 1 m',   [4, 2, 1],   'vault from agility 8'),
+    vaultBox:    p('Vault box',      [4, 2, 2],   'long vault from agility 8'),
+    midWall:     p('Wall 2 m',       [4, 4, 1],   'jump and pull up from agility 8'),
+    highWall:    p('High wall 4 m',  [4, 8, 1],   'run up it and grab the top from agility 10'),
+    ledgeWall:   p('Ledge wall 6 m', [6, 12, 2],  'climb from slot to slot from agility 10', (x, y, z) => z === 0 || (y !== 6 && y !== 9)),
+    runWall:     p('Run wall 6 m',   [12, 6, 1],  'wall-run from agility 11'),
+    slideGate:   p('Slide gate',     [6, 4, 1],   'slide under from agility 7, or crawl', (x, y) => y >= 2 || x === 0 || x === 5),
+    vaultWindow: p('Vault window',   [6, 7, 1],   'dive through from agility 8', (x, y) => y < 2 || y > 4 || x < 2 || x > 3),
+    post:        p('Post 1 m',       [1, 2, 1],   'precision jump from agility 8'),
+  };
+}
 
 // rule: floor | wall | ceiling | surface. fp = footprint in cells [w, d]. h, surface in metres.
 export const DECOR = {
@@ -130,7 +149,28 @@ export const PIECES = {
   roof26: slope('Roof 26°', 'roof', 2, 1, 2),
   roof45: slope('Roof 45°', 'roof', 2, 2, 2),
   stairs: slope('Stairs', 'stairs', 2, 2, 2),
+  ...PARKOUR_PIECES(),
 };
+
+// Parts to hold, balance on and ride, sized to the Parkour-Movement module. Hands close round anything up to 0.2 m
+// thick. `round` is the axis of a part drawn as a cylinder; everything here still treats it as its box.
+function PARKOUR_PIECES() {
+  const p = (def, moves, extra) => ({ ...def, group: 'parkour', moves, ...extra });
+  const thick = (l, t) => ({ size: [l, t, t], anchor: [0, -t / 2, 0], round: 'x' });
+  const run = 8, drop = 2;
+  return {
+    balanceBeam: p(beam('Balance beam 4m', 4, 2), 'walk along it, best from agility 8'),
+    bar:         p(beam('Swing bar 2m', 2, 1), 'swing on it from agility 9', thick(2, 0.08)),
+    pipe:        p(beam('Pipe 4m', 4, 2), 'jump at it lengthways to hang and go along, or balance on top', thick(4, 0.12)),
+    climbPole:   p(pole('Climbing pole 3m', 3, 1), 'climb it, go round it, leap off', { size: [0.08, 3, 0.08], round: 'y' }),
+    // The back goes against a wall: that is the side the cursor holds
+    handhold:    p({ name: 'Handhold 2m', kind: 'ledge', cost: 1, size: [2, 0.2, 0.3], anchor: [0, 0, -0.15], snaps: grid([-1, 0, 1], [0], [-0.15]) }, 'grab it, shimmy along, jump to the next'),
+    log:         p({ name: 'Log 2m', kind: 'log', cost: 3, snaps: grid([-1, 0, 1], [-0.4, 0.4], [0]) }, 'vault from agility 8', thick(2, 0.8)),
+    roundTower:  p({ name: 'Round tower 4m', kind: 'tower', cost: 60, size: [4, 3, 4], round: 'y', anchor: [0, -1.5, 0], snaps: [...grid([0], [-1.5, 1.5], [0]), ...grid([-2, 2], [-1.5, 1.5], [0]), ...grid([0], [-1.5, 1.5], [-2, 2])] }, 'grab the rim and shimmy round it'),
+    // Rises along +Z like the stairs. Lines end to end are one long ride. `passable`: walkers don't bump into it
+    zipLine:     p({ name: 'Zip line 8m', kind: 'cable', cost: 2, run, rise: drop, size: [0.04, 0.04, Math.hypot(run, drop)], pitch: -Math.atan2(drop, run), anchor: [0, -drop / 2, -run / 2], snaps: [[0, -drop / 2, -run / 2], [0, drop / 2, run / 2]], passable: true }, 'jump at the high end to ride down'),
+  };
+}
 
 
 export function pieceCost(def, mat) { return Math.ceil(def.cost * 2 * mat.price); }

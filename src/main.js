@@ -5,6 +5,7 @@ import { PlayerController } from '../core/PlayerController.js';
 import { ThreeBuildAdapter } from '../adapters/three/ThreeBuildAdapter.js';
 import { ThreePawn } from '../adapters/three/ThreePawn.js';
 import { buildSeed } from '../demo/seed.js';
+import { buildParkourYard } from '../demo/parkour.js';
 import { DayNight } from '../adapters/three/DayNight.js';
 import { PowerGrid } from '../core/Electric.js';
 import { ThreeElectric } from '../adapters/three/ThreeElectric.js';
@@ -85,8 +86,8 @@ function renderStats() {
   const s = world.stats();
   const bom = Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => `<span><span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)} <b>${n}</b></span>`).join('');
   const pw = grid.nets.reduce((a, n) => (n.devices.length ? { s: a.s + n.supply, d: a.d + n.demand } : a), { s: 0, d: 0 });
-  $('stats').innerHTML = `<div>Blocks <b>${s.cells}</b> · Walls <b>${s.walls}</b> · Pieces <b>${s.pieces}</b> · Decor <b>${s.decor}</b> · Cost <b>${s.cost.toLocaleString()}</b></div><div>Power <b>${Math.round(pw.s).toLocaleString()}</b> W supply · <b>${Math.round(pw.d).toLocaleString()}</b> W demand · Wire <b>${(s.wires + s.wired) * CELL}</b> m</div><div class="bom">${bom}</div><div class="legend"><em></em>grounded <i></i> support</div><div class="row"><button id="save">Save</button><button id="load">Load</button><button id="reset">Reset</button><button id="exportBtn" aria-pressed="${EX.open}">Export building</button></div>`;
-  $('save').onclick = save; $('load').onclick = load; $('reset').onclick = resetClick;
+  $('stats').innerHTML = `<div>Blocks <b>${s.cells}</b> · Walls <b>${s.walls}</b> · Pieces <b>${s.pieces}</b> · Decor <b>${s.decor}</b> · Cost <b>${s.cost.toLocaleString()}</b></div><div>Power <b>${Math.round(pw.s).toLocaleString()}</b> W supply · <b>${Math.round(pw.d).toLocaleString()}</b> W demand · Wire <b>${(s.wires + s.wired) * CELL}</b> m</div><div class="bom">${bom}</div><div class="legend"><em></em>grounded <i></i> support</div><div class="row"><button id="save">Save</button><button id="load">Load</button><button id="reset">Reset</button><button id="yard">Parkour yard</button><button id="exportBtn" aria-pressed="${EX.open}">Export building</button></div>`;
+  $('save').onclick = save; $('load').onclick = load; $('reset').onclick = resetClick; $('yard').onclick = yardClick;
   $('exportBtn').onclick = () => openExport(!EX.open);
 }
 function renderUI() {
@@ -98,10 +99,10 @@ function renderUI() {
     `<span class="sep"></span>` + btn('cut', cutL, S.cut !== 'up', '') + btn('integ', 'Integrity', view.integrity) + btn('powBtn', 'Power', elec.overlay, '<kbd>U</kbd>') + btn('lightBtn', 'Light', S.light) + btn('vineBtn', 'Vines', S.vines.on, '<kbd>V</kbd>');
   let ctx = '';
   if (S.tool === 'wall' || S.tool === 'room') ctx = [2, 4, 6, 8].map(h => btn('h-' + h, `${h * CELL} m tall`, S.h === h)).join('') + '<span class="sep"></span>' + btn('th-1', `Edge walls ${world.thin} m`, S.thin) + btn('th-0', `Block walls ${CELL} m`, !S.thin);
-  else if (['block', 'carve', 'replace', 'paint'].includes(S.tool)) ctx = STAMPS.map(id => btn('s-' + id, world.stamps[id].name, S.stamp === id)).join('');
+  else if (['block', 'carve', 'replace', 'paint'].includes(S.tool)) ctx = STAMPS.map((id, i) => (world.stamps[id].group !== world.stamps[STAMPS[i - 1]]?.group && i ? '<span class="sep"></span><span class="lbl">Parkour</span>' : '') + btn('s-' + id, world.stamps[id].name, S.stamp === id)).join('');
   if (S.tool === 'paint') ctx += '<span class="sep"></span>' + PAINT.map((c, i) => `<button id="pc-${i}" aria-pressed="${S.paint === c}" aria-label="Paint ${c}"><span class="sw" style="background:${c}"></span></button>`).join('') + btn('pc-x', 'Clear paint', S.paint === null);
   if (S.tool === 'decor') ctx = DECOR.map(id => btn('d-' + id, world.decorDefs[id].name, S.decor === id)).join('');
-  if (S.tool === 'piece') ctx = PIECES.map(id => btn('pc_' + id, world.pieceDefs[id].name, S.piece === id)).join('') + '<span class="sep"></span>' +
+  if (S.tool === 'piece') ctx = PIECES.map((id, i) => (i && world.pieceDefs[id].group !== world.pieceDefs[PIECES[i - 1]].group ? '<span class="sep"></span><span class="lbl">Parkour</span>' : '') + btn('pc_' + id, world.pieceDefs[id].name, S.piece === id)).join('') + '<span class="sep"></span>' +
     SNAPS.map(([id, n]) => btn('sn-' + id, n, S.snap === id, id === 'auto' ? '<kbd>Tab</kbd>' : '')).join('') +
     (S.snap === 'point' ? btn('cr-p', '◀', false, '<kbd>Z</kbd>') + `<span class="lbl">Corner ${S.corner % world.pieceDefs[S.piece].snaps.length + 1}/${world.pieceDefs[S.piece].snaps.length}</span>` + btn('cr-n', '▶', false, '<kbd>X</kbd>') : '');
   if (S.tool === 'interior') ctx = Object.entries(THEMES).map(([id, t]) => btn('gt-' + id, t.name, S.gen.theme === id)).join('') + '<span class="sep"></span>' +
@@ -392,6 +393,8 @@ function save() { try { localStorage.setItem(KEY, JSON.stringify(world.serialize
 function load() { let d = null; try { d = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {} if (!d) return toast('No save found', true); world.load(d); view.setMarkers(world.markers, S.gen.markers); renderUI(); toast('Loaded'); }
 let resetArm = 0;
 function resetClick() { if (!resetArm) { resetArm = 1; toast('Tap Reset again to confirm'); setTimeout(() => resetArm = 0, 2500); return; } resetArm = 0; pawn.cancel(); world.terrain.h.fill(0); world.terrain.layer.fill(0); world.load({}); buildSeed(world); world.load(world.serialize()); view.setMarkers([], S.gen.markers); renderUI(); toast('World reset'); }
+let yardArm = 0;
+function yardClick() { if (!yardArm) { yardArm = 1; toast('This replaces the world. Tap Parkour yard again to confirm'); setTimeout(() => yardArm = 0, 2500); return; } yardArm = 0; pawn.cancel(); world.terrain.h.fill(0); world.terrain.layer.fill(0); world.terrain.version++; world.load({}); buildParkourYard(world); world.load(world.serialize()); view.setMarkers(world.markers, S.gen.markers); renderUI(); toast('Parkour yard loaded'); }
 
 // ---------- camera ----------
 function updateCam() {
@@ -532,7 +535,7 @@ function preview(x, y) {
     if (pv && mode !== 'free') pv.near = world.snapPointsNear(h.point, 1.2);
     view.ghostPieceAt(pv);
     const sl = { auto: 'auto snap', point: `corner ${pv.corner + 1}/${pv.snaps.length}${pv.target ? ' → snapped' : ''}`, grid: 'grid', free: 'free' }[mode];
-    status(pv.valid ? `${world.pieceDefs[S.piece].name} · ${mat.name} · ${pv.grounded ? 'grounded' : 'support ' + Math.round(pv.ratio * 100) + '%'} · cost ${pv.cost} · ${sl}` : pv.reason, !pv.valid);
+    status(pv.valid ? `${world.pieceDefs[S.piece].name} · ${mat.name} · ${pv.grounded ? 'grounded' : 'support ' + Math.round(pv.ratio * 100) + '%'} · cost ${pv.cost} · ${sl}${world.pieceDefs[S.piece].moves ? ' · ' + world.pieceDefs[S.piece].moves : ''}` : pv.reason, !pv.valid);
     return lastPrev = P;
   }
   if (tl === 'wall' || tl === 'room') {
@@ -567,7 +570,7 @@ function preview(x, y) {
   if (tl === 'block') {
     const cells = stampAt(h, true), chk = world.checkPlace(cells, S.mat); P.cells = cells; P.chk = chk;
     view.ghostCells(chk.add.length ? cells : [],chk.valid ? supportColor(chk.ratio, false) : '#ff3b30');
-    status(chk.valid ? `${world.stamps[S.stamp].name} · ${mat.name} · ${chk.add.length} blocks · weakest ${Math.round(chk.ratio * 100)}% · cost ${chk.cost}` : chk.reason, !chk.valid);
+    status(chk.valid ? `${world.stamps[S.stamp].name} · ${mat.name} · ${chk.add.length} blocks · weakest ${Math.round(chk.ratio * 100)}% · cost ${chk.cost}${world.stamps[S.stamp].moves ? ' · ' + world.stamps[S.stamp].moves : ''}` : chk.reason, !chk.valid);
     return lastPrev = P;
   }
   if (h.ground) { status('Point at a block'); view.cursorAt(target(h)); return lastPrev = P; }
