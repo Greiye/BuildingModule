@@ -6,27 +6,28 @@
 // (or pass { props: false } / ?props=0 in the sandbox) and the props leave the catalog;
 // saves that placed them load with those decor skipped, exactly like any unknown type.
 //
-// Dimensions/tris measured from the source files (asset index, 2026-12-23). fp is the
-// footprint in 0.5 m cells (ceil of the model's x/z extent), h its height in metres.
+// Dimensions/tris measured from the source files (asset index, 2026-12-23). KayKit props
+// are authored for 4 m dungeon walls — roughly 2x this module's furniture — so every prop
+// renders at scale 0.5 and fp/h below are the scaled footprint (0.5 m cells) and height.
 // All twelve are KayKit Dungeon Remastered 1.0, CC0 — https://kaykit.itch.io
 const P = (name, file, fp, h, tris, price) => ({
   name, rule: 'floor', fp, h, price, group: 'dungeon',
-  model: `assets/props/dungeon/${file}`, tris, pack: 'KayKit Dungeon Remastered 1.0 (CC0)',
+  model: `assets/props/dungeon/${file}`, scale: 0.5, tris, pack: 'KayKit Dungeon Remastered 1.0 (CC0)',
 });
 
 export const DUNGEON_PROPS = {
-  propChest:       P('Dungeon chest',   'kaykit-chest.glb',           [4, 3], 1.3,  728, 60),
-  propBarrel:      P('Dungeon barrel',  'kaykit-barrel_small.glb',    [2, 2], 1.02, 207, 15),
-  propCrate:       P('Dungeon crate',   'kaykit-box_large.glb',       [3, 3], 1.5,  188, 20),
-  propTrunk:       P('Dungeon trunk',   'kaykit-trunk_medium_B.glb',  [2, 2], 0.73, 148, 25),
-  propTableLong:   P('Long table',      'kaykit-table_long.glb',      [4, 8], 1.0,  280, 50),
-  propChair:       P('Dungeon chair',   'kaykit-chair.glb',           [2, 2], 1.23, 294, 20),
-  propShelf:       P('Dungeon shelf',   'kaykit-shelf_large.glb',     [4, 1], 0.45,  76, 30),
-  propBed:         P('Dungeon bed',     'kaykit-bed_decorated.glb',   [6, 7], 1.7, 1410, 90),
-  propKeg:         P('Dungeon keg',     'kaykit-keg.glb',             [4, 4], 2.05, 807, 35),
-  propCoinStack:   P('Coin stack',      'kaykit-coin_stack_large.glb',[3, 4], 1.16,1776, 200),
-  propStool:       P('Dungeon stool',   'kaykit-stool.glb',           [2, 2], 0.5,  172, 10),
-  propCandles:     P('Triple candles',  'kaykit-candle_triple.glb',   [1, 1], 0.87, 198, 8),
+  propChest:       P('Dungeon chest',   'kaykit-chest.glb',           [2, 2], 0.65,  728, 60),
+  propBarrel:      P('Dungeon barrel',  'kaykit-barrel_small.glb',    [1, 1], 0.51, 207, 15),
+  propCrate:       P('Dungeon crate',   'kaykit-box_large.glb',       [2, 2], 0.75,  188, 20),
+  propTrunk:       P('Dungeon trunk',   'kaykit-trunk_medium_B.glb',  [1, 1], 0.36, 148, 25),
+  propTableLong:   P('Long table',      'kaykit-table_long.glb',      [2, 4], 0.5,  280, 50),
+  propChair:       P('Dungeon chair',   'kaykit-chair.glb',           [1, 1], 0.61, 294, 20),
+  propShelf:       P('Dungeon shelf',   'kaykit-shelf_large.glb',     [2, 1], 0.23,  76, 30),
+  propBed:         P('Dungeon bed',     'kaykit-bed_decorated.glb',   [3, 4], 0.85, 1410, 90),
+  propKeg:         P('Dungeon keg',     'kaykit-keg.glb',             [2, 2], 1.03, 807, 35),
+  propCoinStack:   P('Coin stack',      'kaykit-coin_stack_large.glb',[2, 2], 0.58,1776, 200),
+  propStool:       P('Dungeon stool',   'kaykit-stool.glb',           [1, 1], 0.25,  172, 10),
+  propCandles:     P('Triple candles',  'kaykit-candle_triple.glb',   [1, 1], 0.44, 198, 8),
 };
 
 /** Decor defs with the prop slice merged in (on) or untouched (off). */

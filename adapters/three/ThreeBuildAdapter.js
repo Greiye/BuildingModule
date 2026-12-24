@@ -11,7 +11,7 @@ export class ThreeBuildAdapter {
   // mode only changes what makeDecor builds, so it can be A/B benchmarked and removed.
   constructor({ THREE, scene, world, propMode = 'glb', propBase = '' }) {
     this.T = THREE; this.scene = scene; this.world = world;
-    this.propMode = propMode; this.propBase = propBase; this._models = new Map();
+    this.propMode = propMode; this.propBase = propBase; this._models = new Map(); this._modelsReady = new Set();
     this.root = new THREE.Group(); scene.add(this.root);
     this.box = new THREE.BoxGeometry(CELL, CELL, CELL);
     this.geo = { full: this.box, post: new THREE.BoxGeometry(world.thin, CELL, world.thin), arm: new THREE.BoxGeometry(CELL / 2, CELL, world.thin), half: new THREE.BoxGeometry(CELL, CELL, world.thin / 2), vpost: new THREE.BoxGeometry(world.thin * 0.98, CELL * 0.999, world.thin * 0.98) };
@@ -422,7 +422,9 @@ export class ThreeBuildAdapter {
       this._models.set(def.model, load);
     }
     load.then(scene => {
+      this._modelsReady.add(def.model);
       const m = scene.clone(true);
+      if (def.scale) m.scale.setScalar(def.scale);
       m.traverse(o => {
         if (!o.isMesh) return;
         o.castShadow = o.receiveShadow = !override;
@@ -437,7 +439,13 @@ export class ThreeBuildAdapter {
       // picking/ghost code tags decorId on the group at sync time; late meshes need it too
       const id = g.children[0]?.userData?.decorId ?? holder.parent?.userData?.decorId;
       if (id != null) m.traverse(o => { o.userData.decorId = id; });
-    }).catch(() => { /* placeholder stays: a missing model never breaks the build */ });
+    }).catch(() => { this._modelsReady.add(def.model); /* placeholder stays: a missing model never breaks the build */ });
+  }
+
+  /** True when a decor type can be thumbnailed truthfully (model loaded, or no model). */
+  propReady(type) {
+    const def = this.world.decorDefs[type];
+    return !def?.model || this.propMode !== 'glb' || this._modelsReady.has(def.model);
   }
 
   makeDecor(type, override) {

@@ -40,13 +40,19 @@ export function makeThumbs({ THREE, view, world, size = 128 }) {
   }
   function work() {
     const t = performance.now();
+    let waiting = 0;
     for (const [key, imgs] of queue) {
+      // GLB props: wait for the model instead of thumbnailing its placeholder box.
+      // makeDecor starts the (cached) load; the item stays queued until it lands/fails.
+      const [kind, id] = key.split(':');
+      if (kind === 'decor' && view.propReady && !view.propReady(id)) { view.makeDecor(id); waiting++; continue; }
       queue.delete(key);
       try { cache.set(key, draw(key)); } catch (err) { console.warn('No thumbnails:', err); failed = true; queue.clear(); break; }
       for (const img of imgs) if (img.dataset.th === key) img.src = cache.get(key);
       if (performance.now() - t > 8) break;
     }
-    busy = queue.size > 0; if (busy) setTimeout(work, 16);
+    busy = queue.size > 0;
+    if (busy) setTimeout(work, waiting === queue.size ? 300 : 16);
   }
   /** Shows the thumbnail for `key` in an <img>, now if it is ready, else as soon as it is drawn. */
   return function show(img, key) {
