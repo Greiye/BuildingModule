@@ -9,9 +9,9 @@ export class ThreeBuildAdapter {
   // propMode: 'glb' (real low-poly models) | 'primitive' (retextured-primitive proxies:
   // one box per prop, the any-device fallback). Either way a prop is one decor def; the
   // mode only changes what makeDecor builds, so it can be A/B benchmarked and removed.
-  constructor({ THREE, scene, world, propMode = 'glb', propBase = '' }) {
+  constructor({ THREE, scene, world, propMode = 'glb', propBase = '', lodDist = 25 }) {
     this.T = THREE; this.scene = scene; this.world = world;
-    this.propMode = propMode; this.propBase = propBase; this._models = new Map(); this._modelsReady = new Set();
+    this.propMode = propMode; this.propBase = propBase; this.lodDist = lodDist; this._models = new Map(); this._modelsReady = new Set(); this._lodProps = [];
     this.root = new THREE.Group(); scene.add(this.root);
     this.box = new THREE.BoxGeometry(CELL, CELL, CELL);
     this.geo = { full: this.box, post: new THREE.BoxGeometry(world.thin, CELL, world.thin), arm: new THREE.BoxGeometry(CELL / 2, CELL, world.thin), half: new THREE.BoxGeometry(CELL, CELL, world.thin / 2), vpost: new THREE.BoxGeometry(world.thin * 0.98, CELL * 0.999, world.thin * 0.98) };
@@ -412,9 +412,12 @@ export class ThreeBuildAdapter {
   // once per prop). 'primitive' mode skips models entirely: a two-box proxy per prop.
   _makeProp(g, def, override, box) {
     const W = def.fp[0] * CELL, D = def.fp[1] * CELL;
-    const proxy = () => { box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, '#7a5232'); box(W * 0.9, 0.06, D * 0.9, 0, def.h + 0.03, 0, '#4b3220'); };
-    if (this.propMode !== 'glb' || !this.T.GLTFLoader) { proxy(); return; }
+    const proxyGroup = new this.T.Group(); proxyGroup.visible = false; g.add(proxyGroup);
+    const proxy = () => { box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, '#7a5232', null, proxyGroup); box(W * 0.9, 0.06, D * 0.9, 0, def.h + 0.03, 0, '#4b3220', null, proxyGroup); };
+    if (this.propMode !== 'glb' || !this.T.GLTFLoader) { proxy(); proxyGroup.visible = true; return; }
+    proxy();   // LOD stand-in beyond lodDist (two boxes, 24 tris)
     const holder = new this.T.Group(); g.add(holder);
+    if (this.lodDist > 0 && !override) this._lodProps.push({ g, holder, proxyGroup });
     const attach = scene => {
       const m = scene.clone(true);
       if (def.scale) m.scale.setScalar(def.scale);
@@ -422,10 +425,14 @@ export class ThreeBuildAdapter {
         if (!o.isMesh) return;
         o.castShadow = o.receiveShadow = !override;
         if (override) { o.material = override; o.raycast = () => {}; }
-        else if (o.material?.map) {   // share the pack atlas across every prop
+        else if (def.atlas) {   // one shared pack atlas file; GLBs ship textureless
           this._atlases ||= new Map();
-          if (!this._atlases.has(def.pack)) this._atlases.set(def.pack, o.material.map);
-          else o.material.map = this._atlases.get(def.pack);
+          if (!this._atlases.has(def.pack)) {
+            const tex = new this.T.TextureLoader().load(this.propBase + def.atlas);
+            tex.flipY = false; if (this.T.sRGBEncoding) tex.encoding = this.T.sRGBEncoding;
+            this._atlases.set(def.pack, tex);
+          }
+          o.material.map = this._atlases.get(def.pack); o.material.needsUpdate = true;
         }
       });
       holder.add(m);
@@ -463,7 +470,7 @@ export class ThreeBuildAdapter {
     // electric lights get their own glow material per device, so power can dim them one by one
     const M = (color, glow) => override || (def.elec && glow ? Object.assign(new T.MeshStandardMaterial({ color, roughness: 0.6, emissive: new T.Color(glow), emissiveIntensity: 0 }), { userData: { elecGlow: true } })
       : (cache[color + (glow || '')] ||= Object.assign(new T.MeshStandardMaterial({ color, roughness: 0.85, ...(glow ? { emissive: new T.Color(glow), emissiveIntensity: 1.4 * this.glowMul } : {}) }), { userData: { glow: !!glow } })));
-    const box = (w, h, d, x, y, z, col, glow) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), M(col, glow)); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; g.add(m); return m; };
+    const box = (w, h, d, x, y, z, col, glow, parent = g) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), M(col, glow)); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent.add(m); return m; };
     const cyl = (r1, r2, h, x, y, z, col, glow, seg = 10) => { const m = new T.Mesh(new T.CylinderGeometry(r1, r2, h, seg), M(col, glow)); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
     const cone = (r, h, x, y, z, col, glow) => { const m = new T.Mesh(new T.ConeGeometry(r, h, 7), M(col, glow)); m.position.set(x, y, z); g.add(m); return m; };
     const W = (def.fp?.[0] || 1) * CELL, D = (def.fp?.[1] || 1) * CELL;
@@ -583,8 +590,16 @@ export class ThreeBuildAdapter {
     this.decorGroups.delete(id); this.root.remove(g); this.scene.add(g);
     this.falling.push({ g, v: 0, t: 0 });
   }
-  update(dt) {
+  update(dt, camPos) {
     if (this.dirty) this.rebuild();
+    if (this.lodDist > 0 && camPos && this._lodProps.length) {
+      this._lodProps = this._lodProps.filter(e => e.g.parent);
+      for (const e of this._lodProps) {
+        e.holder.getWorldPosition(this.v);
+        const far = this.v.distanceTo(camPos) > this.lodDist;
+        e.holder.visible = !far; e.proxyGroup.visible = far;
+      }
+    }
     if (this._markers?.visible) for (const o of this._markers.children) if (o.userData.spin) o.rotation.y += dt * 1.6;
     if (this.decorDirty) this._applyDecorCut();
     if (this.vines.dirty && this.vines.on && (this.vines.wait -= dt) <= 0) this._buildVines();

@@ -12,7 +12,8 @@
 // All twelve are KayKit Dungeon Remastered 1.0, CC0 — https://kaykit.itch.io
 const P = (name, file, fp, h, tris, price) => ({
   name, rule: 'floor', fp, h, price, group: 'dungeon',
-  model: `assets/props/dungeon/${file}`, scale: 0.5, tris, pack: 'KayKit Dungeon Remastered 1.0 (CC0)',
+  model: `assets/props/dungeon/${file}`, scale: 0.5, tris, atlas: 'assets/props/dungeon/atlas.png',
+  pack: 'KayKit Dungeon Remastered 1.0 (CC0)',
 });
 
 export const DUNGEON_PROPS = {
