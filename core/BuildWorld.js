@@ -83,6 +83,7 @@ export class BuildWorld {
     this.nextDecor = 1; this.nextPiece = 1;
     this.markers = [];        // gameplay data from generators: { kind, x, y, z, building, room? }
     this.roofs = [];          // smooth prism roofs (core/roof.js records), optional save field
+    this.stockpile = { wood: 0, stone: 0, iron: 0, thatch: 0 };   // resource stock (costs zero for now)
     this.wires = new Map();   // K of the air cell a wire runs through → { h: host key | 'ground', n: [nx,ny,nz] (host → wire) }
     this.power = null;        // set by core/Electric.js PowerGrid
     this.undoStack = []; this.redoStack = []; this.rec = null;
@@ -281,7 +282,7 @@ export class BuildWorld {
   }
 
   // ================= transactions =================
-  _begin(kind, group = null) { this.rec = { kind, group, cells: new Map(), terrain: new Map(), decor: [], collapsed: [], fell: [], wires: new Map(), cut: [] }; }
+  _begin(kind, group = null) { this.rec = { kind, group, cells: new Map(), terrain: new Map(), decor: [], collapsed: [], fell: [], wires: new Map(), cut: [], roofs: null }; }
   _setWire(k, v) {
     const r = this.rec, prev = this.wires.get(k) ?? null;
     if (r) { const e = r.wires.get(k); if (e) e[1] = v; else r.wires.set(k, [prev, v]); }
@@ -299,13 +300,14 @@ export class BuildWorld {
   }
   _commit() {
     const r = this.rec; this.rec = null;
-    if (r.cells.size || r.decor.length || r.terrain.size || r.wires.size) {
+    if (r.cells.size || r.decor.length || r.terrain.size || r.wires.size || r.roofs) {
       const last = this.undoStack.at(-1);
       if (r.group != null && last && last.group === r.group) {          // merge strokes / pawn jobs into one undo step
         for (const [k, e] of r.cells) { const l = last.cells.get(k); if (l) l[1] = e[1]; else last.cells.set(k, e); }
         for (const [k, e] of r.terrain) { const l = last.terrain.get(k); if (l) l[1] = e[1]; else last.terrain.set(k, e); }
         for (const [k, e] of r.wires) { const l = last.wires.get(k); if (l) l[1] = e[1]; else last.wires.set(k, e); }
         last.decor.push(...r.decor); last.collapsed.push(...r.collapsed); last.fell.push(...r.fell); last.cut.push(...r.cut);
+        if (r.roofs) last.roofs = last.roofs ? [last.roofs[0], r.roofs[1]] : r.roofs;
       } else { this.undoStack.push(r); if (this.undoStack.length > 200) this.undoStack.shift(); }
       this.redoStack.length = 0;
     }
@@ -341,8 +343,15 @@ export class BuildWorld {
     this._settle();
     return { ...chk, rec: this._commit() };
   }
-  carve(items) {
-    this._begin('carve');
+  /** Replace the roof list as one undoable step (group merges with e.g. the thatch carve). */
+  setRoofs(roofs, { group = null } = {}) {
+    this._begin('roofs', group);
+    this.rec.roofs = [this.roofs.map(r => ({ ...r })), roofs.map(r => ({ ...r }))];
+    this.roofs = roofs.map(r => ({ ...r }));
+    return this._commit();
+  }
+  carve(items, { group = null } = {}) {
+    this._begin('carve', group);
     for (const c of items) { const k = keyOf(c); if (this.has(k)) this._set(k, null); }
     this._settle();
     return this._commit();
@@ -511,9 +520,9 @@ export class BuildWorld {
       const layers = def.flat ? 0 : Math.ceil(def.h / CELL - 1e-6);
       for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) {
         if (!onTop) { const hk = K(x0 + i, y0 - 1, z0 + j); if (!this.cells.has(hk)) return bad('Needs solid floor under the whole footprint'); host.push(hk); }
-        if (this.cells.has(K(x0 + i, y0, z0 + j))) return bad('Blocked');
+        if (this.cells.has(K(x0 + i, y0, z0 + j))) return bad('Blocked by a block there');
         for (let l = 0; l < layers; l++) {
-          const k = K(x0 + i, y0 + l, z0 + j); if (!free(k)) return bad('Blocked'); occ.push(k);
+          const k = K(x0 + i, y0 + l, z0 + j); if (!free(k)) return bad(this.occ.has(k) ? 'Blocked by furniture there' : 'Blocked by a block there'); occ.push(k);
           if ((i + 1 < w && this.walls.has(EK(x0 + i + 1, y0 + l, z0 + j, 1))) || (j + 1 < d && this.walls.has(EK(x0 + i, y0 + l, z0 + j + 1, 0)))) return bad('A wall is in the way');
         }
       }
@@ -525,20 +534,20 @@ export class BuildWorld {
     }
     if (def.rule === 'wall' && hit.edge) {
       const [ex, ey, ez, a] = hit.edge, front = a === 0 ? [ex, ey, nz > 0 ? ez : ez - 1] : [nx > 0 ? ex : ex - 1, ey, ez];
-      const tk = K(...front); if (!free(tk)) return bad('Blocked');
+      const tk = K(...front); if (!free(tk)) return bad('Blocked: something already hangs there');
       const h = this.thin / 2;
       const pos = a === 0 ? { x: (ex + 0.5) * CELL, y: (ey + 0.5) * CELL, z: ez * CELL + nz * h } : { x: ex * CELL + nx * h, y: (ey + 0.5) * CELL, z: (ez + 0.5) * CELL };
       return { valid: true, type, r: 0, pos, yaw: Math.atan2(nx, nz), occ: [tk], host: { cells: [keyOf(hit.edge)] }, bounds: this._shelfBounds(def, pos, nx, nz), cost: def.price };
     }
     if (def.rule === 'wall') {
       if (ny !== 0 || hit.ground || hit.piece) return bad('Needs a wall face');
-      const tk = K(hx + nx, hy, hz + nz); if (!free(tk)) return bad('Blocked');
+      const tk = K(hx + nx, hy, hz + nz); if (!free(tk)) return bad('Blocked: something already hangs there');
       const pos = { x: (hx + 0.5 + nx * 0.5) * CELL, y: (hy + 0.5) * CELL, z: (hz + 0.5 + nz * 0.5) * CELL };
       return { valid: true, type, r: 0, pos, yaw: Math.atan2(nx, nz), occ: [tk], host: { cells: [K(hx, hy, hz)] }, bounds: this._shelfBounds(def, pos, nx, nz), cost: def.price };
     }
     if (def.rule === 'ceiling') {
       if (ny !== -1 || hit.piece) return bad('Needs a ceiling');
-      const tk = K(hx, hy - 1, hz); if (!free(tk)) return bad('Blocked');
+      const tk = K(hx, hy - 1, hz); if (!free(tk)) return bad('Blocked: something already hangs there');
       return { valid: true, type, r, pos: { x: (hx + 0.5) * CELL, y: hy * CELL, z: (hz + 0.5) * CELL }, yaw: r * Math.PI / 2, occ: [tk], host: { cells: [K(hx, hy, hz)] }, cost: def.price };
     }
     return bad('Unknown rule');
@@ -667,6 +676,7 @@ export class BuildWorld {
     const ops = forward ? rec.decor : [...rec.decor].reverse();
     for (const { op, d } of ops) ((op === 'add') === forward) ? this._addDecor(d) : this._removeDecor(d);
     for (const [k, [b, a]] of rec.wires || []) { const v = forward ? a : b; if (v) this.wires.set(k, v); else this.wires.delete(k); }
+    if (rec.roofs) this.roofs = (forward ? rec.roofs[1] : rec.roofs[0]).map(r => ({ ...r }));
     this._recompute();
     this.emit('change', { kind: forward ? 'redo' : 'undo', cells: rec.cells, terrain: rec.terrain, decor: [], collapsed: [], fell: [], wires: rec.wires || new Map(), cut: [] });
   }
@@ -747,7 +757,7 @@ export class BuildWorld {
     for (const d of this.decor.values()) { const def = this.decorDefs[d.type]; cost += def.price; if (def.tris) { propTris += def.tris; propCount++; } }
     let wired = 0; for (const [, c] of this.nodes()) if (c.e) wired++;
     cost += (this.wires.size + wired) * WIRE_PRICE;
-    return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost, propTris, propCount, resources: { wood: 0, stone: 0, iron: 0, thatch: 0 }, comfortItems: [...this.decor.values()].filter(d => this.decorDefs[d.type]?.comfort).length };
+    return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost, propTris, propCount, resources: { wood: 0, stone: 0, iron: 0, thatch: 0 }, stockpile: { ...this.stockpile }, roofs: this.roofs.length, comfortItems: [...this.decor.values()].filter(d => this.decorDefs[d.type]?.comfort).length };
   }
 
   // ================= persistence =================

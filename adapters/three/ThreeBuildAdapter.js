@@ -4,6 +4,7 @@
 import { CELL, K, unK, unEK, supportColor, LAYERS } from '../../core/BuildWorld.js';
 import { buildDevice } from './deviceMeshes.js';
 import { roofGeometry } from '../../core/roof.js';
+import { lodFar } from '../../core/lod.js';
 import { previewWorldVines } from '../../core/Vines.js';
 
 export class ThreeBuildAdapter {
@@ -299,13 +300,20 @@ export class ThreeBuildAdapter {
     if (this._roofGroup) { this.root.remove(this._roofGroup); this._roofGroup.traverse(o => o.geometry?.dispose()); }
     this._roofGroup = new this.T.Group(); this.root.add(this._roofGroup);
     for (const r of this.world.roofs || []) {
-      const { positions } = roofGeometry(r);
-      const geo = new this.T.BufferGeometry();
-      geo.setAttribute('position', new this.T.Float32BufferAttribute(positions, 3));
-      geo.computeVertexNormals();   // non-indexed => flat shading, clean low-poly facets
-      const m = new this.T.Mesh(geo, new this.T.MeshStandardMaterial({ color: r.color || '#c9a75a', roughness: 0.9, flatShading: true, side: this.T.DoubleSide }));
-      m.castShadow = m.receiveShadow = true;
-      this._roofGroup.add(m);
+      const g = roofGeometry(r);
+      // slopes in roof colour, gable ends in wall colour, ridge cap darker — 3 draws/roof
+      const part = (positions, color) => {
+        if (!positions.length) return;
+        const geo = new this.T.BufferGeometry();
+        geo.setAttribute('position', new this.T.Float32BufferAttribute(positions, 3));
+        geo.computeVertexNormals();   // non-indexed => flat shading, clean low-poly facets
+        const m = new this.T.Mesh(geo, new this.T.MeshStandardMaterial({ color, roughness: 0.9, flatShading: true, side: this.T.DoubleSide }));
+        m.castShadow = m.receiveShadow = true;
+        this._roofGroup.add(m);
+      };
+      part(g.slopes, r.color || '#c9a75a');
+      part(g.ends, r.wallColor || '#e4dccb');
+      part(g.ridge, r.ridgeColor || '#6f4a2c');
     }
   }
 
@@ -445,11 +453,16 @@ export class ThreeBuildAdapter {
         else if (def.atlas) {   // one shared pack atlas file; GLBs ship textureless
           this._atlases ||= new Map();
           if (!this._atlases.has(def.pack)) {
-            const tex = new this.T.TextureLoader().load(this.propBase + def.atlas);
+            // GLBs ship textureless: if the shared atlas fails, tint warm instead of
+            // rendering white (see README — outside the sandbox they need the atlas).
+            const tex = new this.T.TextureLoader().load(this.propBase + def.atlas, undefined, undefined,
+              () => { this._atlasFailed = true; o.material.map = null; o.material.color.setStyle('#8a6a4a'); o.material.needsUpdate = true; });
             tex.flipY = false; if (this.T.sRGBEncoding) tex.encoding = this.T.sRGBEncoding;
             this._atlases.set(def.pack, tex);
           }
-          o.material.map = this._atlases.get(def.pack); o.material.needsUpdate = true;
+          if (this._atlasFailed) { o.material.map = null; o.material.color.setStyle('#8a6a4a'); }
+          else o.material.map = this._atlases.get(def.pack);
+          o.material.needsUpdate = true;
         }
       });
       holder.add(m);
@@ -613,7 +626,7 @@ export class ThreeBuildAdapter {
       this._lodProps = this._lodProps.filter(e => e.g.parent);
       for (const e of this._lodProps) {
         e.holder.getWorldPosition(this.v);
-        const far = this.v.distanceTo(camPos) > this.lodDist;
+        const far = lodFar(this.v.distanceTo(camPos), this.lodDist);
         e.holder.visible = !far; e.proxyGroup.visible = far;
       }
     }

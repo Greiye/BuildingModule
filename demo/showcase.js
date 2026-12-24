@@ -9,10 +9,10 @@ export function buildShowcase(w, ox = 34, oz = 0) {
   w.carve(w.edgeRun([ox + 6, 1, Z1 + 1, 0], 2, 4));                 // door
   for (const x of [ox + 3, ox + 9]) w.carve(w.edgeRun([x, 3, Z1 + 1, 0], 2, 2)); // windows
   // smooth gable roof at wall top — no stepped thatch anywhere
-  w.roofs = [...(w.roofs || []), {
+  w.setRoofs([...(w.roofs || []), {
     kind: 'gable', x0: ox * 0.5, z0: oz * 0.5, x1: (X1 + 1) * 0.5, z1: (Z1 + 1) * 0.5,
     y: (H + 1) * 0.5, pitch: 45, overhang: 0.3, color: '#a85a3f',
-  }];
+  }]);
   const floor = (type, x, z, rot = 0) => w.placeDecor(w.decorPreview(type,
     { cell: [ox + x, 0, oz + z], normal: [0, 1, 0], point: { x: (ox + x) * 0.5, y: 0.5, z: (oz + z) * 0.5 } }, rot));
   // dungeon props (GLB, shared atlas) + comfort items (use-based)
