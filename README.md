@@ -81,9 +81,17 @@ The stamps are plain blocks, so saves and building files keep their format and I
 
 `world.snapPointsNear(point, radius)` lists world snap points nearest-first. The adapter draws them (`view.ghostPieceAt(pv)`; set `pv.near` for the cyan dots).
 
+## Sandbox UI
+
+A build catalog after The Sims' build mode. Pick a category (Build, Edit, Furnish, Terrain, Power, Generate), then a picture; only that item's options show beside it. **/** searches every category, and clicking the open category folds the catalog away. The top bar holds undo, copy, rotate and the view modes; Load, Reset, world totals and the shortcut list are in the menu.
+
+- The catalog is the `ITEMS` list in `src/main.js`. Pieces, stamps, decor, devices, terrain layers and themes are read from `core/`, so new ones appear by themselves.
+- `src/thumbs.js` draws the pictures from the real models, in the chosen material. `src/icons.js` holds the line icons.
+- On ultrawide windows the bars and panels stay within the middle 2200 px.
+
 ## Copy a part (sandbox)
 
-Middle-click a part, or press **T** / **Copy part** and then click it, to select the tool, part, material and rotation that made it. With Paint active it copies the colour, with Replace the material. **Delete** removes the part under the cursor (middle-click used to).
+Middle-click a part, or press **T** or the eyedropper and then click it, to select the tool, part, material and rotation that made it. With Paint active it copies the colour, with Replace the material. **Delete** removes the part under the cursor (middle-click used to).
 
 ## Interior generator (Iron Sparrow levels)
 
@@ -95,11 +103,11 @@ buildInterior(world, plan, { pawn });     // the pawn builds it
 plan.game; // { rooms, doors, entrance, spawns, loot, objective, cover, nav }
 ```
 
-Themes: `tenement`, `outpost`, `nest`. The same seed always gives the same building. Every room is checked reachable on the nav grid, and the planner rerolls if one is not. The sandbox has an Interior tool (key `=`).
+Themes: `tenement`, `outpost`, `nest`. The same seed always gives the same building. Every room is checked reachable on the nav grid, and the planner rerolls if one is not. In the sandbox: Generate (key `=`).
 
 ## Electrical systems
 
-Power runs through its own graph next to the support graph. **Electric** tool (key **L**) in the sandbox:
+Power runs through its own graph next to the support graph. **Power** category (key **L**) in the sandbox:
 
 | Mode | What it does |
 |---|---|
@@ -146,14 +154,14 @@ power.update(dt);                    // releases push buttons
 
 ## Export a building (Iron Sparrow building files)
 
-The sandbox's **Export building** button (under the stats) writes a `.building.json` file that Iron Sparrow's grid wards place at random in generated districts. Drop the file into Iron Sparrow's `src/world/buildings/` folder.
+The sandbox's **Export building** button (top right) writes a `.building.json` file that Iron Sparrow's grid wards place at random in generated districts. Drop the file into Iron Sparrow's `src/world/buildings/` folder.
 
 **Test in Iron Sparrow** opens the game in a second tab and starts you outside the building's door, on a street with no machines or mission. Press it again after an edit to reload that tab with the new version. A downloaded file does the same from the game's title menu (**Test a building**, or drop the file on the page). `?game=http://localhost:5173/` on the sandbox URL points the button at a local copy of the game.
 
 - **Whole world** exports every block, wall and piece (terrain is left out). **Pick a building** exports only the structure you click: everything joined to it through the support graph, plus the decor that stands on it and the markers inside it. The picked footprint shows as a yellow outline.
 - **Door side** is the side that faces the street. Auto takes it from a generated interior's entrance marker, else from the widest doorway in the outer walls (`findDoorway`), else north (−z).
 - **Districts** limit where it may stand (none ticked: anywhere). **Pick weight** is its relative chance in the pool.
-- **Vines** sets how overgrown the game grows it (None, Light, Normal, Lush, Heavy: the file's `vines` field, 0 to 2). The sandbox shows the vines the game would grow (**Vines** button or **V**); **Reroll vines** shows another seed. The game picks its own seed per placement, so the exact strips differ there, but the edges and the amount are the same.
+- **Vines** sets how overgrown the game grows it (None, Light, Normal, Lush, Heavy: the file's `vines` field, 0 to 2). The sandbox shows the vines the game would grow (View menu or **V**); **Reroll vines** shows another seed. The game picks its own seed per placement, so the exact strips differ there, but the edges and the amount are the same.
 - The panel shows the size the game will read: 4 m tiles, storeys (3 m) and metres. The game centres the footprint and puts its lowest point on the ground, so build anywhere.
 
 ```js
