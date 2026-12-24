@@ -1383,22 +1383,23 @@
     price,
     group: "dungeon",
     model: `assets/props/dungeon/${file}`,
+    scale: 0.5,
     tris,
     pack: "KayKit Dungeon Remastered 1.0 (CC0)"
   });
   var DUNGEON_PROPS = {
-    propChest: P("Dungeon chest", "kaykit-chest.glb", [4, 3], 1.3, 728, 60),
-    propBarrel: P("Dungeon barrel", "kaykit-barrel_small.glb", [2, 2], 1.02, 207, 15),
-    propCrate: P("Dungeon crate", "kaykit-box_large.glb", [3, 3], 1.5, 188, 20),
-    propTrunk: P("Dungeon trunk", "kaykit-trunk_medium_B.glb", [2, 2], 0.73, 148, 25),
-    propTableLong: P("Long table", "kaykit-table_long.glb", [4, 8], 1, 280, 50),
-    propChair: P("Dungeon chair", "kaykit-chair.glb", [2, 2], 1.23, 294, 20),
-    propShelf: P("Dungeon shelf", "kaykit-shelf_large.glb", [4, 1], 0.45, 76, 30),
-    propBed: P("Dungeon bed", "kaykit-bed_decorated.glb", [6, 7], 1.7, 1410, 90),
-    propKeg: P("Dungeon keg", "kaykit-keg.glb", [4, 4], 2.05, 807, 35),
-    propCoinStack: P("Coin stack", "kaykit-coin_stack_large.glb", [3, 4], 1.16, 1776, 200),
-    propStool: P("Dungeon stool", "kaykit-stool.glb", [2, 2], 0.5, 172, 10),
-    propCandles: P("Triple candles", "kaykit-candle_triple.glb", [1, 1], 0.87, 198, 8)
+    propChest: P("Dungeon chest", "kaykit-chest.glb", [2, 2], 0.65, 728, 60),
+    propBarrel: P("Dungeon barrel", "kaykit-barrel_small.glb", [1, 1], 0.51, 207, 15),
+    propCrate: P("Dungeon crate", "kaykit-box_large.glb", [2, 2], 0.75, 188, 20),
+    propTrunk: P("Dungeon trunk", "kaykit-trunk_medium_B.glb", [1, 1], 0.36, 148, 25),
+    propTableLong: P("Long table", "kaykit-table_long.glb", [2, 4], 0.5, 280, 50),
+    propChair: P("Dungeon chair", "kaykit-chair.glb", [1, 1], 0.61, 294, 20),
+    propShelf: P("Dungeon shelf", "kaykit-shelf_large.glb", [2, 1], 0.23, 76, 30),
+    propBed: P("Dungeon bed", "kaykit-bed_decorated.glb", [3, 4], 0.85, 1410, 90),
+    propKeg: P("Dungeon keg", "kaykit-keg.glb", [2, 2], 1.03, 807, 35),
+    propCoinStack: P("Coin stack", "kaykit-coin_stack_large.glb", [2, 2], 0.58, 1776, 200),
+    propStool: P("Dungeon stool", "kaykit-stool.glb", [1, 1], 0.25, 172, 10),
+    propCandles: P("Triple candles", "kaykit-candle_triple.glb", [1, 1], 0.44, 198, 8)
   };
   function withDungeonProps(decor, on = true) {
     return on ? { ...decor, ...DUNGEON_PROPS } : decor;
@@ -2659,6 +2660,7 @@
       this.propMode = propMode;
       this.propBase = propBase;
       this._models = /* @__PURE__ */ new Map();
+      this._modelsReady = /* @__PURE__ */ new Set();
       this.root = new THREE.Group();
       scene.add(this.root);
       this.box = new THREE.BoxGeometry(CELL, CELL, CELL);
@@ -3345,7 +3347,9 @@
         this._models.set(def.model, load);
       }
       load.then((scene) => {
+        this._modelsReady.add(def.model);
         const m = scene.clone(true);
+        if (def.scale) m.scale.setScalar(def.scale);
         m.traverse((o) => {
           if (!o.isMesh) return;
           o.castShadow = o.receiveShadow = !override;
@@ -3366,7 +3370,13 @@
           o.userData.decorId = id;
         });
       }).catch(() => {
+        this._modelsReady.add(def.model);
       });
+    }
+    /** True when a decor type can be thumbnailed truthfully (model loaded, or no model). */
+    propReady(type) {
+      const def = this.world.decorDefs[type];
+      return !def?.model || this.propMode !== "glb" || this._modelsReady.has(def.model);
     }
     makeDecor(type, override) {
       const T2 = this.T, g = new T2.Group(), def = this.world.decorDefs[type];
@@ -4948,7 +4958,14 @@
     }
     function work() {
       const t = performance.now();
+      let waiting = 0;
       for (const [key, imgs] of queue) {
+        const [kind, id] = key.split(":");
+        if (kind === "decor" && view.propReady && !view.propReady(id)) {
+          view.makeDecor(id);
+          waiting++;
+          continue;
+        }
         queue.delete(key);
         try {
           cache2.set(key, draw(key));
@@ -4962,7 +4979,7 @@
         if (performance.now() - t > 8) break;
       }
       busy = queue.size > 0;
-      if (busy) setTimeout(work, 16);
+      if (busy) setTimeout(work, waiting === queue.size ? 300 : 16);
     }
     return function show(img, key) {
       if (failed || img.dataset.th === key) return;
@@ -6269,7 +6286,7 @@
       { cat: "edit", name: "Repair", tool: "repair", icon: "repair" },
       ...DECOR2.map((id) => {
         const d = world.decorDefs[id];
-        return { cat: "furnish", tab: d.group === "dungeon" ? "Dungeon" : d.glow && id !== "hearth" ? "Lights" : d.rule === "wall" ? "Wall" : d.rule === "surface" ? "Tabletop" : "Furniture", tip: d.model ? `${d.tris} tris \xB7 ${d.pack}` : void 0, name: d.name, cost: d.price, tool: "decor", on: () => S.decor === id, set: () => {
+        return { cat: "furnish", tab: d.group === "dungeon" ? "Dungeon" : d.glow && id !== "hearth" ? "Lights" : d.rule === "wall" ? "Wall" : d.rule === "surface" ? "Tabletop" : "Furniture", tip: d.model && PROPS === "glb" ? `${d.tris} tris \xB7 ${d.pack}` : void 0, name: d.name, cost: d.price, tool: "decor", on: () => S.decor === id, set: () => {
           S.decor = id;
         }, thumb: () => `decor:${id}` };
       }),
