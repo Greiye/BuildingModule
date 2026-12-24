@@ -214,8 +214,13 @@ function addRoof(kind) {
     for (const c of comp) seen.add(c);
     if (comp.size > best.length) best = [...comp];
   }
-  const cells = best.filter(k => k >= 0 && world.cells.get(k)?.m !== 'thatch').map(unK);
-  const roof = roofOverCells(cells, CELL, { kind, pitch: S.roofPitch || 45 });
+  // Footprint from non-thatch nodes (cells + edge walls); eave height = where the old
+  // thatch roof starts, else the top of the walls. (Cells alone are just the floor slab.)
+  const solid = best.filter(k => (k >= 0 ? world.cells.get(k)?.m : world.walls.get(k)?.m) !== 'thatch');
+  const b = boundsOf(world, new Set(solid));
+  const thatchY = best.filter(k => k >= 0 && world.cells.get(k)?.m === 'thatch').map(k => unK(k)[1] * CELL);
+  const roof = b && { kind, x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1,
+    y: thatchY.length ? Math.min(...thatchY) : b.y1, pitch: S.roofPitch || 45, overhang: 0.3, color: '#c9a75a' };
   if (!roof) { toast('Build some walls first'); return; }
   world.roofs = [roof]; view.dirty = true; ui.pop = null;
   toast(`${kind} roof ${roof.pitch}° — smooth prism, one mesh`);

@@ -1441,18 +1441,6 @@
     quad(B, C, D, A);
     return { positions: tris, rise, tris: tris.length / 9 };
   }
-  function roofOverCells(cells, CELL2, { kind = "gable", pitch = 45, color = "#c9a75a" } = {}) {
-    if (!cells.length) return null;
-    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9, top = -1e9;
-    for (const [x, y, z] of cells) {
-      x0 = Math.min(x0, x);
-      z0 = Math.min(z0, z);
-      x1 = Math.max(x1, x);
-      z1 = Math.max(z1, z);
-      top = Math.max(top, y);
-    }
-    return { kind, x0: x0 * CELL2, z0: z0 * CELL2, x1: (x1 + 1) * CELL2, z1: (z1 + 1) * CELL2, y: (top + 1) * CELL2, pitch, overhang: 0.3, color };
-  }
 
   // core/comfort.js
   var COMFORT_VERBS = { sit: "Sit", sleep: "Sleep", warm: "Warm up", eat: "Eat", read: "Read", admire: "Admire" };
@@ -5249,8 +5237,20 @@
         for (const c of comp) seen.add(c);
         if (comp.size > best.length) best = [...comp];
       }
-      const cells = best.filter((k) => k >= 0 && world.cells.get(k)?.m !== "thatch").map(unK);
-      const roof = roofOverCells(cells, CELL, { kind, pitch: S.roofPitch || 45 });
+      const solid = best.filter((k) => (k >= 0 ? world.cells.get(k)?.m : world.walls.get(k)?.m) !== "thatch");
+      const b = boundsOf(world, new Set(solid));
+      const thatchY = best.filter((k) => k >= 0 && world.cells.get(k)?.m === "thatch").map((k) => unK(k)[1] * CELL);
+      const roof = b && {
+        kind,
+        x0: b.x0,
+        z0: b.z0,
+        x1: b.x1,
+        z1: b.z1,
+        y: thatchY.length ? Math.min(...thatchY) : b.y1,
+        pitch: S.roofPitch || 45,
+        overhang: 0.3,
+        color: "#c9a75a"
+      };
       if (!roof) {
         toast("Build some walls first");
         return;
