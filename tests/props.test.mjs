@@ -12,6 +12,7 @@ test('dungeon prop slice: 12 defs, files on disk, tri budget stated', () => {
     assert.ok(d.fp[0] >= 1 && d.fp[1] >= 1 && d.h > 0 && d.tris > 0, d.name);
     assert.equal(d.scale, 0.5, `${d.name} renders at furniture scale`);
     assert.ok(existsSync(new URL('../' + d.model, import.meta.url)), d.model);
+    assert.ok(existsSync(new URL('../' + d.atlas, import.meta.url)), d.atlas);
   }
   assert.equal(PROP_TRIS, defs.reduce((n, d) => n + d.tris, 0));
   assert.ok(PROP_TRIS < 7000, `slice is ${PROP_TRIS} tris`);

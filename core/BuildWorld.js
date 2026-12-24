@@ -725,10 +725,11 @@ export class BuildWorld {
   stats() {
     const byMat = {}; let cost = 0;
     for (const [k, c] of this.nodes()) { byMat[c.m] = (byMat[c.m] || 0) + 1; cost += isP(k) ? pieceCost(this.pieceDefs[c.defId], this.mats[c.m]) : this.mats[c.m].price; }
-    for (const d of this.decor.values()) cost += this.decorDefs[d.type].price;
+    let propTris = 0, propCount = 0;
+    for (const d of this.decor.values()) { const def = this.decorDefs[d.type]; cost += def.price; if (def.tris) { propTris += def.tris; propCount++; } }
     let wired = 0; for (const [, c] of this.nodes()) if (c.e) wired++;
     cost += (this.wires.size + wired) * WIRE_PRICE;
-    return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost };
+    return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost, propTris, propCount };
   }
 
   // ================= persistence =================

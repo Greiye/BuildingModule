@@ -1310,11 +1310,19 @@
         byMat[c.m] = (byMat[c.m] || 0) + 1;
         cost += isP(k) ? pieceCost(this.pieceDefs[c.defId], this.mats[c.m]) : this.mats[c.m].price;
       }
-      for (const d of this.decor.values()) cost += this.decorDefs[d.type].price;
+      let propTris = 0, propCount = 0;
+      for (const d of this.decor.values()) {
+        const def = this.decorDefs[d.type];
+        cost += def.price;
+        if (def.tris) {
+          propTris += def.tris;
+          propCount++;
+        }
+      }
       let wired = 0;
       for (const [, c] of this.nodes()) if (c.e) wired++;
       cost += (this.wires.size + wired) * WIRE_PRICE;
-      return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost };
+      return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost, propTris, propCount };
     }
     // ================= persistence =================
     serialize({ terrain = true } = {}) {
@@ -1385,6 +1393,7 @@
     model: `assets/props/dungeon/${file}`,
     scale: 0.5,
     tris,
+    atlas: "assets/props/dungeon/atlas.png",
     pack: "KayKit Dungeon Remastered 1.0 (CC0)"
   });
   var DUNGEON_PROPS = {
@@ -2653,14 +2662,16 @@
     // propMode: 'glb' (real low-poly models) | 'primitive' (retextured-primitive proxies:
     // one box per prop, the any-device fallback). Either way a prop is one decor def; the
     // mode only changes what makeDecor builds, so it can be A/B benchmarked and removed.
-    constructor({ THREE, scene, world, propMode = "glb", propBase = "" }) {
+    constructor({ THREE, scene, world, propMode = "glb", propBase = "", lodDist = 25 }) {
       this.T = THREE;
       this.scene = scene;
       this.world = world;
       this.propMode = propMode;
       this.propBase = propBase;
+      this.lodDist = lodDist;
       this._models = /* @__PURE__ */ new Map();
       this._modelsReady = /* @__PURE__ */ new Set();
+      this._lodProps = [];
       this.root = new THREE.Group();
       scene.add(this.root);
       this.box = new THREE.BoxGeometry(CELL, CELL, CELL);
@@ -3330,16 +3341,22 @@
     // once per prop). 'primitive' mode skips models entirely: a two-box proxy per prop.
     _makeProp(g, def, override, box) {
       const W = def.fp[0] * CELL, D = def.fp[1] * CELL;
+      const proxyGroup = new this.T.Group();
+      proxyGroup.visible = false;
+      g.add(proxyGroup);
       const proxy = () => {
-        box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, "#7a5232");
-        box(W * 0.9, 0.06, D * 0.9, 0, def.h + 0.03, 0, "#4b3220");
+        box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, "#7a5232", null, proxyGroup);
+        box(W * 0.9, 0.06, D * 0.9, 0, def.h + 0.03, 0, "#4b3220", null, proxyGroup);
       };
       if (this.propMode !== "glb" || !this.T.GLTFLoader) {
         proxy();
+        proxyGroup.visible = true;
         return;
       }
+      proxy();
       const holder = new this.T.Group();
       g.add(holder);
+      if (this.lodDist > 0 && !override) this._lodProps.push({ g, holder, proxyGroup });
       const attach = (scene) => {
         const m = scene.clone(true);
         if (def.scale) m.scale.setScalar(def.scale);
@@ -3350,10 +3367,16 @@
             o.material = override;
             o.raycast = () => {
             };
-          } else if (o.material?.map) {
+          } else if (def.atlas) {
             this._atlases || (this._atlases = /* @__PURE__ */ new Map());
-            if (!this._atlases.has(def.pack)) this._atlases.set(def.pack, o.material.map);
-            else o.material.map = this._atlases.get(def.pack);
+            if (!this._atlases.has(def.pack)) {
+              const tex = new this.T.TextureLoader().load(this.propBase + def.atlas);
+              tex.flipY = false;
+              if (this.T.sRGBEncoding) tex.encoding = this.T.sRGBEncoding;
+              this._atlases.set(def.pack, tex);
+            }
+            o.material.map = this._atlases.get(def.pack);
+            o.material.needsUpdate = true;
           }
         });
         holder.add(m);
@@ -3395,11 +3418,11 @@
         var _a;
         return override || (def.elec && glow ? Object.assign(new T2.MeshStandardMaterial({ color, roughness: 0.6, emissive: new T2.Color(glow), emissiveIntensity: 0 }), { userData: { elecGlow: true } }) : cache2[_a = color + (glow || "")] || (cache2[_a] = Object.assign(new T2.MeshStandardMaterial({ color, roughness: 0.85, ...glow ? { emissive: new T2.Color(glow), emissiveIntensity: 1.4 * this.glowMul } : {} }), { userData: { glow: !!glow } })));
       };
-      const box = (w, h, d, x, y, z, col, glow) => {
+      const box = (w, h, d, x, y, z, col, glow, parent = g) => {
         const m = new T2.Mesh(new T2.BoxGeometry(w, h, d), M(col, glow));
         m.position.set(x, y, z);
         m.castShadow = m.receiveShadow = true;
-        g.add(m);
+        parent.add(m);
         return m;
       };
       const cyl = (r1, r2, h, x, y, z, col, glow, seg = 10) => {
@@ -3674,8 +3697,17 @@
       this.scene.add(g);
       this.falling.push({ g, v: 0, t: 0 });
     }
-    update(dt) {
+    update(dt, camPos) {
       if (this.dirty) this.rebuild();
+      if (this.lodDist > 0 && camPos && this._lodProps.length) {
+        this._lodProps = this._lodProps.filter((e2) => e2.g.parent);
+        for (const e2 of this._lodProps) {
+          e2.holder.getWorldPosition(this.v);
+          const far = this.v.distanceTo(camPos) > this.lodDist;
+          e2.holder.visible = !far;
+          e2.proxyGroup.visible = far;
+        }
+      }
       if (this._markers?.visible) {
         for (const o of this._markers.children) if (o.userData.spin) o.rotation.y += dt * 1.6;
       }
@@ -5106,7 +5138,13 @@
       $("viewBtn").setAttribute("aria-expanded", ui.pop === "view");
       $("menuBtn").setAttribute("aria-expanded", !!ui.pop && ui.pop !== "view");
     }, renderStats = function() {
-      $("cost").textContent = world.stats().cost.toLocaleString();
+      const st = world.stats();
+      $("cost").textContent = st.cost.toLocaleString();
+      const b = $("budget");
+      if (b) {
+        b.textContent = st.propCount ? `Props ${st.propTris.toLocaleString()} tris` : "";
+        b.style.color = st.propTris > 5e3 ? "#e5534b" : "";
+      }
       $("exportBtn").setAttribute("aria-pressed", EX.open);
       if (ui.pop === "stats") renderPop();
     }, renderUI = function() {
@@ -6125,8 +6163,12 @@
         if (rig.o.cycle) $("lt-time").value = rig.o.time;
       }
       grid2.setSun(day);
-      view.update(dt);
+      view.update(dt, camera.position);
       elec.update(dt);
+      if ((frame.n = (frame.n || 0) + 1) % 30 === 0) {
+        const b = $("budget");
+        if (b && world.stats().propCount) b.textContent = `Props ${world.stats().propTris.toLocaleString()} tris \xB7 ${renderer.info.render.calls} draws`;
+      }
       renderer.render(scene, camera);
       requestAnimationFrame(frame);
     }, statusPawn = function(m) {
@@ -6206,7 +6248,8 @@
     }
     const PROPS = new URLSearchParams(location.search).get("props") || "glb";
     const world = new BuildWorld({ decor: withDungeonProps(DECOR, PROPS !== "0") });
-    const view = new ThreeBuildAdapter({ THREE, scene, world, propMode: PROPS === "primitive" ? "primitive" : "glb" });
+    const LOD = new URLSearchParams(location.search).get("lod");
+    const view = new ThreeBuildAdapter({ THREE, scene, world, propMode: PROPS === "primitive" ? "primitive" : "glb", lodDist: LOD === "0" ? 0 : Number(LOD) || 25 });
     const grid2 = new PowerGrid(world);
     const elec = new ThreeElectric({ THREE, scene, world, grid: grid2, view });
     const pawn = new PawnBuilder(world, { start: { x: 3.2, y: 0, z: 6.5 } });

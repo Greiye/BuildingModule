@@ -51,7 +51,8 @@ for (let i = 0; i < 80; i++) {
 // fallback) | 0 (slice removed from the catalog). Removable-unit A/B switch.
 const PROPS = new URLSearchParams(location.search).get('props') || 'glb';
 const world = new BuildWorld({ decor: withDungeonProps(BASE_DECOR, PROPS !== '0') });
-const view = new ThreeBuildAdapter({ THREE, scene, world, propMode: PROPS === 'primitive' ? 'primitive' : 'glb' });
+const LOD = new URLSearchParams(location.search).get('lod');
+const view = new ThreeBuildAdapter({ THREE, scene, world, propMode: PROPS === 'primitive' ? 'primitive' : 'glb', lodDist: LOD === '0' ? 0 : Number(LOD) || 25 });
 const grid = new PowerGrid(world);
 const elec = new ThreeElectric({ THREE, scene, world, grid, view });
 const pawn = new PawnBuilder(world, { start: { x: 3.2, y: 0, z: 6.5 } });
@@ -215,7 +216,10 @@ $('pawnSpd').onclick = () => { S.pawnSpeed = { 1: 3, 3: 10, 10: 1 }[S.pawnSpeed]
 $('pawnStop').onclick = () => { pawn.cancel(); toast('Jobs cleared'); renderUI(); };
 
 function renderStats() {
-  $('cost').textContent = world.stats().cost.toLocaleString();
+  const st = world.stats();
+  $('cost').textContent = st.cost.toLocaleString();
+  const b = $('budget');
+  if (b) { b.textContent = st.propCount ? `Props ${st.propTris.toLocaleString()} tris` : ''; b.style.color = st.propTris > 5000 ? '#e5534b' : ''; }
   $('exportBtn').setAttribute('aria-pressed', EX.open);
   if (ui.pop === 'stats') renderPop();
 }
@@ -940,7 +944,8 @@ function frame(now) {
   const { day } = rig.update(dt, S.fp ? new THREE.Vector3(player.pos.x, player.pos.y + 1, player.pos.z) : cam.t, view.glowSources(), g => view.setGlow(g));
   if (S.light) { $('lt-clock').textContent = `${DayNight.fmt(rig.o.time)} · ${day > 0.6 ? 'day' : day > 0.15 ? 'twilight' : 'night'}`; if (rig.o.cycle) $('lt-time').value = rig.o.time; }
   grid.setSun(day);
-  view.update(dt); elec.update(dt);
+  view.update(dt, camera.position); elec.update(dt);
+  if ((frame.n = (frame.n || 0) + 1) % 30 === 0) { const b = $('budget'); if (b && world.stats().propCount) b.textContent = `Props ${world.stats().propTris.toLocaleString()} tris · ${renderer.info.render.calls} draws`; }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
