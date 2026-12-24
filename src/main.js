@@ -1,5 +1,6 @@
 /* Sandbox entry. Bundled to dist/app.js (npm run build) so index.html also works when opened as a file. */
-import { BuildWorld, CELL, K, keyOf, supportColor, LAYERS, DECOR as BASE_DECOR } from '../core/BuildWorld.js';
+import { BuildWorld, CELL, K, keyOf, unK, supportColor, LAYERS, DECOR as BASE_DECOR } from '../core/BuildWorld.js';
+import { roofOverCells, ROOF_PITCHES } from '../core/roof.js';
 import { withDungeonProps } from '../core/props.js';
 import { PawnBuilder } from '../core/PawnBuilder.js';
 import { PlayerController } from '../core/PlayerController.js';
@@ -186,7 +187,7 @@ const SHORTCUTS = [['1 to 9, 0, −, =, L', 'tools'], ['/', 'search the catalog'
 const row = (a, name, on, key = '') => `<button data-m="${a}"${on == null ? '' : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
 const POPS = {
   view: () => row('integ', 'Integrity', view.integrity, 'I') + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : '') + row('power', 'Power', elec.overlay, 'U') + row('vines', 'Vines', S.vines.on, 'V') + row('light', 'Lighting panel', S.light),
-  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
+  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofClear', 'Remove roofs') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
   stats: () => {
     const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
     return `<b>World totals</b><dl>${dl('Blocks', s.cells) + dl('Walls', s.walls) + dl('Pieces', s.pieces) + dl('Decor', s.decor) + dl('Power supply', `${Math.round(pw.s).toLocaleString()} W`) + dl('Power demand', `${Math.round(pw.d).toLocaleString()} W`) + dl('Wire', `${(s.wires + s.wired) * CELL} m`)}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join('')}</dl>`;
@@ -197,7 +198,17 @@ const powerTotals = () => grid.nets.reduce((a, n) => (n.devices.length ? { s: a.
 const MENU = {
   integ: toggleIntegrity, power: togglePower, vines: toggleVines, light: () => { S.light = !S.light; ui.pop = null; renderLight(); },
   load: () => { ui.pop = null; load(); }, reset: () => resetClick(), yard: () => yardClick(), stats: () => { ui.pop = 'stats'; }, keys: () => { ui.pop = 'keys'; },
+  roofGable: () => addRoof('gable'), roofHip: () => addRoof('hip'),
+  roofPitch: () => { const i = ROOF_PITCHES.indexOf(S.roofPitch || 45); S.roofPitch = ROOF_PITCHES[(i + 1) % ROOF_PITCHES.length]; toast(`Roof pitch ${S.roofPitch}°`); },
+  roofClear: () => { world.roofs = []; view.dirty = true; ui.pop = null; toast('Roofs removed'); },
 };
+function addRoof(kind) {
+  const cells = [...world.cells.keys()].map(unK);
+  const roof = roofOverCells(cells, CELL, { kind, pitch: S.roofPitch || 45 });
+  if (!roof) { toast('Build some walls first'); return; }
+  world.roofs = [roof]; view.dirty = true; ui.pop = null;
+  toast(`${kind} roof ${roof.pitch}° — smooth prism, one mesh`);
+}
 function toggleIntegrity() { view.setIntegrity(!view.integrity); if (view.integrity && elec.overlay) elec.setOverlay(false); renderUI(); }
 function renderPop() {
   const el = $('pop'); el.hidden = !ui.pop; el.classList.toggle('left', ui.pop === 'view');
