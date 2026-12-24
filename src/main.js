@@ -102,7 +102,7 @@ function renderUI() {
   else if (['block', 'carve', 'replace', 'paint'].includes(S.tool)) ctx = STAMPS.map((id, i) => (world.stamps[id].group !== world.stamps[STAMPS[i - 1]]?.group && i ? '<span class="sep"></span><span class="lbl">Parkour</span>' : '') + btn('s-' + id, world.stamps[id].name, S.stamp === id)).join('');
   if (S.tool === 'paint') ctx += '<span class="sep"></span>' + PAINT.map((c, i) => `<button id="pc-${i}" aria-pressed="${S.paint === c}" aria-label="Paint ${c}"><span class="sw" style="background:${c}"></span></button>`).join('') + btn('pc-x', 'Clear paint', S.paint === null);
   if (S.tool === 'decor') ctx = DECOR.map(id => btn('d-' + id, world.decorDefs[id].name, S.decor === id)).join('');
-  if (S.tool === 'piece') ctx = PIECES.map(id => btn('pc_' + id, world.pieceDefs[id].name, S.piece === id)).join('') + '<span class="sep"></span>' +
+  if (S.tool === 'piece') ctx = PIECES.map((id, i) => (i && world.pieceDefs[id].group !== world.pieceDefs[PIECES[i - 1]].group ? '<span class="sep"></span><span class="lbl">Parkour</span>' : '') + btn('pc_' + id, world.pieceDefs[id].name, S.piece === id)).join('') + '<span class="sep"></span>' +
     SNAPS.map(([id, n]) => btn('sn-' + id, n, S.snap === id, id === 'auto' ? '<kbd>Tab</kbd>' : '')).join('') +
     (S.snap === 'point' ? btn('cr-p', '◀', false, '<kbd>Z</kbd>') + `<span class="lbl">Corner ${S.corner % world.pieceDefs[S.piece].snaps.length + 1}/${world.pieceDefs[S.piece].snaps.length}</span>` + btn('cr-n', '▶', false, '<kbd>X</kbd>') : '');
   if (S.tool === 'interior') ctx = Object.entries(THEMES).map(([id, t]) => btn('gt-' + id, t.name, S.gen.theme === id)).join('') + '<span class="sep"></span>' +
@@ -535,7 +535,7 @@ function preview(x, y) {
     if (pv && mode !== 'free') pv.near = world.snapPointsNear(h.point, 1.2);
     view.ghostPieceAt(pv);
     const sl = { auto: 'auto snap', point: `corner ${pv.corner + 1}/${pv.snaps.length}${pv.target ? ' → snapped' : ''}`, grid: 'grid', free: 'free' }[mode];
-    status(pv.valid ? `${world.pieceDefs[S.piece].name} · ${mat.name} · ${pv.grounded ? 'grounded' : 'support ' + Math.round(pv.ratio * 100) + '%'} · cost ${pv.cost} · ${sl}` : pv.reason, !pv.valid);
+    status(pv.valid ? `${world.pieceDefs[S.piece].name} · ${mat.name} · ${pv.grounded ? 'grounded' : 'support ' + Math.round(pv.ratio * 100) + '%'} · cost ${pv.cost} · ${sl}${world.pieceDefs[S.piece].moves ? ' · ' + world.pieceDefs[S.piece].moves : ''}` : pv.reason, !pv.valid);
     return lastPrev = P;
   }
   if (tl === 'wall' || tl === 'room') {

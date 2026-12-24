@@ -50,6 +50,37 @@ export function buildParkourYard(w) {
   block(28, 0, 62, 4, 6, 4, 'wood');
   station('Climbing pole', 'Jump at the pole, climb it, then leap across to the platform', 10, 15.25, 27.6);
 
+  // Two plain houses with parkour built into them (x = 21 to 27): a drainpipe, a handhold, a beam from roof to roof,
+  // a pipe across the alley and a zip line down from the far roof
+  const house = (z0) => {
+    const edges = [], door = (x, y) => x > 46 && x < 49 && y < 5;
+    for (let y = 0; y < 6; y++) {
+      for (let x = 42; x < 54; x++) { if (!door(x, y)) edges.push([x, y, z0, 0]); edges.push([x, y, z0 + 12, 0]); }
+      for (let z = z0; z < z0 + 12; z++) edges.push([42, y, z, 1], [54, y, z, 1]);
+    }
+    if (!w.place(edges, 'plaster').valid) missed.push(`house at ${z0}`);
+    block(42, 6, z0, 12, 1, 12, 'core');
+  };
+  house(28); house(48);
+  piece('climbPole', 'iron', 22.5, 1.5, 13.6); piece('climbPole', 'iron', 22.5, 4.5, 13.6);
+  station('House: drainpipe', 'Climb the pipe past the roof edge, go round it and leap onto the roof', 10, 22.5, 11.5);
+  piece('handhold', 'core', 25.5, 2.8, 13.775, Math.PI); piece('handhold', 'core', 25.5, 3.4, 13.85, Math.PI);   // the upper one level with the roof
+  station('House: handholds', 'Jump and grab the first handhold, jump to the second, then climb onto the roof', 10, 25.5, 12.5);
+  piece('balanceBeam', 'core', 24, 3.4, 22, Math.PI / 2);
+  station('House: beam between the roofs', 'Walk across. Holding left or right steps off', 10, 24, 17.5, 3.5);
+  piece('pipe', 'iron', 26, 2.54, 22, Math.PI / 2);
+  station('House: pipe across the alley', 'Jump at the pipe while moving along it. Jump climbs on top', 10, 26, 20.8);
+  piece('pole', 'iron', 24, 1, 42.4); piece('poleS', 'iron', 24, 2.5, 42.4);
+  piece('zipLine', 'iron', 24.12, 3.5, 38.5, Math.PI); piece('zipLine', 'iron', 24.12, 5.5, 30.5, Math.PI);
+  piece('pole', 'core', 24, 4.5, 26.4); piece('poleS', 'core', 24, 6, 26.4);
+  station('House: zip line', 'Run off the roof and jump at the cable. Jump leaps off, slide lets go', 8, 24.12, 27.4, 3.5);
+
+  // Round things (x = 30)
+  piece('log', 'wood', 30, 0.4, 7);
+  station('Log', 'Run at the log and jump just before it', 8, 30, 3);
+  piece('roundTower', 'stone', 30, 1.5, 15);
+  station('Round tower', 'Grab the rim and shimmy round it', 12, 30, 12.1);
+
   // A generated building: steps, stairs, floors and roof to try it all on
   const plan = planInterior({ seed: 5, theme: 'outpost', size: [16, 12], floors: 2, site: { x: -30, z: 6 }, ground: 0 });
   const built = plan && buildInterior(w, plan);

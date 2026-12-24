@@ -83,7 +83,6 @@
     };
   }
   var T = 0.2;
-  var BAR = 0.08;
   var grid = (xs, ys, zs) => xs.flatMap((x) => ys.flatMap((y) => zs.map((z) => [x, y, z])));
   var floor = (name, w, d, cost) => ({
     name,
@@ -136,12 +135,28 @@
     beam: beam("Beam 2m", 2, 1),
     pole: pole("Pole 2m", 2, 1),
     poleS: pole("Pole 1m", 1, 1),
-    bar: { ...beam("Swing bar 2m", 2, 1), size: [2, BAR, BAR], anchor: [0, -BAR / 2, 0] },
-    climbPole: { ...pole("Climbing pole 3m", 3, 1), size: [BAR, 3, BAR] },
     roof26: slope("Roof 26\xB0", "roof", 2, 1, 2),
     roof45: slope("Roof 45\xB0", "roof", 2, 2, 2),
-    stairs: slope("Stairs", "stairs", 2, 2, 2)
+    stairs: slope("Stairs", "stairs", 2, 2, 2),
+    ...PARKOUR_PIECES()
   };
+  function PARKOUR_PIECES() {
+    const p = (def, moves, extra) => ({ ...def, group: "parkour", moves, ...extra });
+    const thick = (l, t) => ({ size: [l, t, t], anchor: [0, -t / 2, 0], round: "x" });
+    const run = 8, drop = 2;
+    return {
+      balanceBeam: p(beam("Balance beam 4m", 4, 2), "walk along it, best from agility 8"),
+      bar: p(beam("Swing bar 2m", 2, 1), "swing on it from agility 9", thick(2, 0.08)),
+      pipe: p(beam("Pipe 4m", 4, 2), "jump at it lengthways to hang and go along, or balance on top", thick(4, 0.12)),
+      climbPole: p(pole("Climbing pole 3m", 3, 1), "climb it, go round it, leap off", { size: [0.08, 3, 0.08], round: "y" }),
+      // The back goes against a wall: that is the side the cursor holds
+      handhold: p({ name: "Handhold 2m", kind: "ledge", cost: 1, size: [2, 0.2, 0.3], anchor: [0, 0, -0.15], snaps: grid([-1, 0, 1], [0], [-0.15]) }, "grab it, shimmy along, jump to the next"),
+      log: p({ name: "Log 2m", kind: "log", cost: 3, snaps: grid([-1, 0, 1], [-0.4, 0.4], [0]) }, "vault from agility 8", thick(2, 0.8)),
+      roundTower: p({ name: "Round tower 4m", kind: "tower", cost: 60, size: [4, 3, 4], round: "y", anchor: [0, -1.5, 0], snaps: [...grid([0], [-1.5, 1.5], [0]), ...grid([-2, 2], [-1.5, 1.5], [0]), ...grid([0], [-1.5, 1.5], [-2, 2])] }, "grab the rim and shimmy round it"),
+      // Rises along +Z like the stairs. Lines end to end are one long ride. `passable`: walkers don't bump into it
+      zipLine: p({ name: "Zip line 8m", kind: "cable", cost: 2, run, rise: drop, size: [0.04, 0.04, Math.hypot(run, drop)], pitch: -Math.atan2(drop, run), anchor: [0, -drop / 2, -run / 2], snaps: [[0, -drop / 2, -run / 2], [0, drop / 2, run / 2]], passable: true }, "jump at the high end to ride down")
+    };
+  }
   function pieceCost(def, mat) {
     return Math.ceil(def.cost * 2 * mat.price);
   }
@@ -1281,7 +1296,10 @@
       }
       if (this.pieces.size) {
         const ob = boxObb([min.x, min.y, min.z, max.x, max.y, max.z]);
-        for (const q of this.piecesNear({ min, max })) if (overlap(ob, this.pieces.get(q).obb)) return true;
+        for (const q of this.piecesNear({ min, max })) {
+          const p = this.pieces.get(q);
+          if (!this.pieceDefs[p.defId].passable && overlap(ob, p.obb)) return true;
+        }
       }
       return false;
     }
@@ -2438,7 +2456,7 @@
     });
     for (const [, defId, , x, y, z, yaw = 0] of save.pieces || []) {
       const d = PIECES[defId];
-      if (!d) continue;
+      if (!d || d.group === "parkour") continue;
       const o = d.offset || [0, 0, 0], c = Math.cos(yaw), s = Math.sin(yaw);
       boxes.push({ x: x + o[0] * c + o[2] * s, y: y + o[1], z: z - o[0] * s + o[2] * c, w: d.size[0], h: d.size[1], d: d.size[2], yaw, pitch: d.pitch || 0 });
     }
@@ -2707,7 +2725,7 @@
         for (const sd of [-1, 1]) parts.push({ size: [0.12, 0.28, def.size[2]], pos: [sd * (w / 2 - 0.06), -0.06, 0], pitch: def.pitch });
         return parts;
       }
-      return [{ size: def.size, pos: def.offset || [0, 0, 0], pitch: def.pitch || 0 }];
+      return [{ size: def.size, pos: def.offset || [0, 0, 0], pitch: def.pitch || 0, round: def.round }];
     }
     _pieceMat(m) {
       var _a;
@@ -2721,7 +2739,13 @@
     makePiece(defId, material) {
       const T2 = this.T, g = new T2.Group(), def = this.world.pieceDefs[defId];
       for (const p of this._pieceParts(def)) {
-        const mesh = new T2.Mesh(new T2.BoxGeometry(...p.size), material);
+        let geo;
+        if (p.round) {
+          const [x, y, z] = p.size;
+          geo = new T2.CylinderGeometry(z / 2, z / 2, p.round === "x" ? x : y, z > 2 ? 48 : 20);
+          if (p.round === "x") geo.rotateZ(Math.PI / 2);
+        } else geo = new T2.BoxGeometry(...p.size);
+        const mesh = new T2.Mesh(geo, material);
         mesh.position.set(...p.pos);
         mesh.rotation.x = p.pitch || 0;
         mesh.castShadow = mesh.receiveShadow = true;
@@ -3916,6 +3940,41 @@
     piece("climbPole", "iron", 15.25, 4.5, 29);
     block(28, 0, 62, 4, 6, 4, "wood");
     station("Climbing pole", "Jump at the pole, climb it, then leap across to the platform", 10, 15.25, 27.6);
+    const house = (z0) => {
+      const edges = [], door = (x, y) => x > 46 && x < 49 && y < 5;
+      for (let y = 0; y < 6; y++) {
+        for (let x = 42; x < 54; x++) {
+          if (!door(x, y)) edges.push([x, y, z0, 0]);
+          edges.push([x, y, z0 + 12, 0]);
+        }
+        for (let z = z0; z < z0 + 12; z++) edges.push([42, y, z, 1], [54, y, z, 1]);
+      }
+      if (!w.place(edges, "plaster").valid) missed.push(`house at ${z0}`);
+      block(42, 6, z0, 12, 1, 12, "core");
+    };
+    house(28);
+    house(48);
+    piece("climbPole", "iron", 22.5, 1.5, 13.6);
+    piece("climbPole", "iron", 22.5, 4.5, 13.6);
+    station("House: drainpipe", "Climb the pipe past the roof edge, go round it and leap onto the roof", 10, 22.5, 11.5);
+    piece("handhold", "core", 25.5, 2.8, 13.775, Math.PI);
+    piece("handhold", "core", 25.5, 3.4, 13.85, Math.PI);
+    station("House: handholds", "Jump and grab the first handhold, jump to the second, then climb onto the roof", 10, 25.5, 12.5);
+    piece("balanceBeam", "core", 24, 3.4, 22, Math.PI / 2);
+    station("House: beam between the roofs", "Walk across. Holding left or right steps off", 10, 24, 17.5, 3.5);
+    piece("pipe", "iron", 26, 2.54, 22, Math.PI / 2);
+    station("House: pipe across the alley", "Jump at the pipe while moving along it. Jump climbs on top", 10, 26, 20.8);
+    piece("pole", "iron", 24, 1, 42.4);
+    piece("poleS", "iron", 24, 2.5, 42.4);
+    piece("zipLine", "iron", 24.12, 3.5, 38.5, Math.PI);
+    piece("zipLine", "iron", 24.12, 5.5, 30.5, Math.PI);
+    piece("pole", "core", 24, 4.5, 26.4);
+    piece("poleS", "core", 24, 6, 26.4);
+    station("House: zip line", "Run off the roof and jump at the cable. Jump leaps off, slide lets go", 8, 24.12, 27.4, 3.5);
+    piece("log", "wood", 30, 0.4, 7);
+    station("Log", "Run at the log and jump just before it", 8, 30, 3);
+    piece("roundTower", "stone", 30, 1.5, 15);
+    station("Round tower", "Grab the rim and shimmy round it", 12, 30, 12.1);
     const plan = planInterior({ seed: 5, theme: "outpost", size: [16, 12], floors: 2, site: { x: -30, z: 6 }, ground: 0 });
     const built = plan && buildInterior(w, plan);
     if (!built?.ok) missed.push("building");
@@ -4749,7 +4808,7 @@
       else if (["block", "carve", "replace", "paint"].includes(S.tool)) ctx = STAMPS2.map((id, i) => (world.stamps[id].group !== world.stamps[STAMPS2[i - 1]]?.group && i ? '<span class="sep"></span><span class="lbl">Parkour</span>' : "") + btn("s-" + id, world.stamps[id].name, S.stamp === id)).join("");
       if (S.tool === "paint") ctx += '<span class="sep"></span>' + PAINT.map((c, i) => `<button id="pc-${i}" aria-pressed="${S.paint === c}" aria-label="Paint ${c}"><span class="sw" style="background:${c}"></span></button>`).join("") + btn("pc-x", "Clear paint", S.paint === null);
       if (S.tool === "decor") ctx = DECOR2.map((id) => btn("d-" + id, world.decorDefs[id].name, S.decor === id)).join("");
-      if (S.tool === "piece") ctx = PIECES2.map((id) => btn("pc_" + id, world.pieceDefs[id].name, S.piece === id)).join("") + '<span class="sep"></span>' + SNAPS.map(([id, n]) => btn("sn-" + id, n, S.snap === id, id === "auto" ? "<kbd>Tab</kbd>" : "")).join("") + (S.snap === "point" ? btn("cr-p", "\u25C0", false, "<kbd>Z</kbd>") + `<span class="lbl">Corner ${S.corner % world.pieceDefs[S.piece].snaps.length + 1}/${world.pieceDefs[S.piece].snaps.length}</span>` + btn("cr-n", "\u25B6", false, "<kbd>X</kbd>") : "");
+      if (S.tool === "piece") ctx = PIECES2.map((id, i) => (i && world.pieceDefs[id].group !== world.pieceDefs[PIECES2[i - 1]].group ? '<span class="sep"></span><span class="lbl">Parkour</span>' : "") + btn("pc_" + id, world.pieceDefs[id].name, S.piece === id)).join("") + '<span class="sep"></span>' + SNAPS.map(([id, n]) => btn("sn-" + id, n, S.snap === id, id === "auto" ? "<kbd>Tab</kbd>" : "")).join("") + (S.snap === "point" ? btn("cr-p", "\u25C0", false, "<kbd>Z</kbd>") + `<span class="lbl">Corner ${S.corner % world.pieceDefs[S.piece].snaps.length + 1}/${world.pieceDefs[S.piece].snaps.length}</span>` + btn("cr-n", "\u25B6", false, "<kbd>X</kbd>") : "");
       if (S.tool === "interior") ctx = Object.entries(THEMES).map(([id, t]) => btn("gt-" + id, t.name, S.gen.theme === id)).join("") + '<span class="sep"></span>' + GEN_SIZES.map(([w, d], i) => btn("gs-" + i, `${w * CELL}\xD7${d * CELL} m`, S.gen.size[0] === w)).join("") + '<span class="sep"></span>' + [1, 2].map((n) => btn("gf-" + n, n === 1 ? "1 floor" : "2 floors", S.gen.floors === n)).join("") + `<span class="sep"></span><label class="lbl" for="gseed">Seed</label><input id="gseed" inputmode="numeric" value="${S.gen.seed}" aria-label="Seed">` + btn("gnew", "New seed") + '<span class="sep"></span>' + btn("gmk", "Markers", S.gen.markers) + btn("gclr", "Clear markers");
       if (S.tool === "terrain") ctx = TERR.map(([id, n]) => btn("to-" + id, n, S.terr.op === id)).join("") + '<span class="sep"></span>' + (S.terr.op === "paint" ? LAYERS.map((l, i) => btn("tl-" + i, l.name, S.terr.layer === i, `<span class="sw" style="background:${l.color}"></span>`)).join("") + '<span class="sep"></span>' : "") + [1.5, 3, 5, 8].map((r) => btn("ts-" + r, `${r} m brush`, S.terr.size === r)).join("") + [[0.25, "Gentle"], [0.5, "Medium"], [1, "Strong"]].map(([v, n]) => btn("tk-" + v, n, S.terr.strength === v)).join("");
       if (S.tool === "electric") ctx = EL_MODES.map(([id, n]) => btn("em-" + id, n, S.el.mode === id)).join("") + '<span class="sep"></span>' + (S.el.mode === "device" ? DEVICES.map((id) => btn("ed-" + id, world.decorDefs[id].name, S.el.dev === id)).join("") + '<span class="sep"></span>' : "") + btn("emains", grid2.mains ? "Mains up" : "Mains down", grid2.mains);
@@ -5502,7 +5561,7 @@
         if (pv && mode !== "free") pv.near = world.snapPointsNear(h.point, 1.2);
         view.ghostPieceAt(pv);
         const sl = { auto: "auto snap", point: `corner ${pv.corner + 1}/${pv.snaps.length}${pv.target ? " \u2192 snapped" : ""}`, grid: "grid", free: "free" }[mode];
-        status(pv.valid ? `${world.pieceDefs[S.piece].name} \xB7 ${mat.name} \xB7 ${pv.grounded ? "grounded" : "support " + Math.round(pv.ratio * 100) + "%"} \xB7 cost ${pv.cost} \xB7 ${sl}` : pv.reason, !pv.valid);
+        status(pv.valid ? `${world.pieceDefs[S.piece].name} \xB7 ${mat.name} \xB7 ${pv.grounded ? "grounded" : "support " + Math.round(pv.ratio * 100) + "%"} \xB7 cost ${pv.cost} \xB7 ${sl}${world.pieceDefs[S.piece].moves ? " \xB7 " + world.pieceDefs[S.piece].moves : ""}` : pv.reason, !pv.valid);
         return lastPrev = P;
       }
       if (tl === "wall" || tl === "room") {

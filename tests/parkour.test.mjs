@@ -30,7 +30,28 @@ test('obstacle heights match the parkour agility table', () => {
   assert.ok(!gate.has(0) && !gate.has(1) && gate.has(2));
   const window = column('vaultWindow', 0);
   assert.deepEqual([0, 1, 2, 3, 4, 5].map((y) => window.has(y)), [true, true, false, false, false, true]);
-  for (const id of ['bar', 'climbPole']) assert.ok([...PIECES[id].size].sort((a, b) => a - b)[1] <= 0.2, id);
+  for (const id of ['bar', 'pipe', 'climbPole', 'balanceBeam', 'beam', 'pole']) assert.ok([...PIECES[id].size].sort((a, b) => a - b)[1] <= 0.2, id);
+  assert.ok(PIECES.log.size[1] <= vault(8));
+});
+
+test('parkour pieces go onto an ordinary house', () => {
+  const w = new BuildWorld(), edges = [];
+  for (let x = 0; x < 8; x++) for (let y = 0; y < 6; y++) edges.push([x, y, 0, 0]);
+  assert.ok(w.place(edges, 'plaster').valid);
+  const put = (id, m, hit, yaw = 0) => { const pv = w.piecePreview(id, m, hit, yaw, { snap: 'free' }); assert.ok(pv.valid, `${id}: ${pv.reason}`); assert.ok(w.placePiece(pv), id); return pv; };
+  // A handhold's back lies on the wall face the cursor points at
+  const hold = put('handhold', 'wood', { x: 2, y: 2.4, z: 0.075 });
+  assert.ok(Math.abs(hold.aabb.min.z - 0.075) < 1e-9 && Math.abs(hold.aabb.max.z - 0.375) < 1e-9);
+  put('climbPole', 'iron', { x: 0.5, y: 0, z: 0.5 });
+  put('log', 'wood', { x: 2, y: 0, z: 4 });
+  put('roundTower', 'stone', { x: 2, y: 0, z: 9 });
+  // Two cables snap end to end, and walkers pass through them
+  const low = put('zipLine', 'iron', { x: 8, y: 0.02, z: 0 }), end = low.snaps[1];
+  const high = w.piecePreview('zipLine', 'iron', { x: end.x + 0.1, y: end.y + 0.1, z: end.z });
+  assert.ok(high.valid && Math.hypot(high.snaps[0].x - end.x, high.snaps[0].y - end.y, high.snaps[0].z - end.z) < 1e-9);
+  const hits = (x, y, z) => w.collidesBox({ x: x - 0.3, y, z: z - 0.3 }, { x: x + 0.3, y: y + 1.8, z: z + 0.3 });
+  assert.ok(!hits(8, 0.5, 4));
+  assert.ok(hits(0.5, 0.5, 0.6));
 });
 
 test('outside stairs of generated buildings rise one block at a time to the upper door', () => {

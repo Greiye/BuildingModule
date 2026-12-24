@@ -718,7 +718,7 @@ export class BuildWorld {
     }
     if (this.pieces.size) {
       const ob = boxObb([min.x, min.y, min.z, max.x, max.y, max.z]);
-      for (const q of this.piecesNear({ min, max })) if (overlap(ob, this.pieces.get(q).obb)) return true;
+      for (const q of this.piecesNear({ min, max })) { const p = this.pieces.get(q); if (!this.pieceDefs[p.defId].passable && overlap(ob, p.obb)) return true; }
     }
     return false;
   }

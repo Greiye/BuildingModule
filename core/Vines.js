@@ -66,7 +66,7 @@ export function structureBoxes(save) {
     }
   });
   for (const [, defId, , x, y, z, yaw = 0] of save.pieces || []) {
-    const d = PIECES[defId]; if (!d) continue;
+    const d = PIECES[defId]; if (!d || d.group === 'parkour') continue;   // nothing to grow on, and hands need them clear
     const o = d.offset || [0, 0, 0], c = Math.cos(yaw), s = Math.sin(yaw);
     boxes.push({ x: x + o[0] * c + o[2] * s, y: y + o[1], z: z - o[0] * s + o[2] * c, w: d.size[0], h: d.size[1], d: d.size[2], yaw, pitch: d.pitch || 0 });
   }

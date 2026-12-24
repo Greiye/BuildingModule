@@ -108,7 +108,6 @@ function ELECTRIC_DECOR() {
 // Local space: origin = collider centre, +Y up, +Z forward. snaps = local snap points; anchor lands on the
 // cursor before snapping. cost = price multiplier vs one cell.
 export const T = 0.2; // piece board thickness
-const BAR = 0.08;     // thin enough to close a hand round: Parkour-Movement swings on these and climbs them
 
 const grid = (xs, ys, zs) => xs.flatMap(x => ys.flatMap(y => zs.map(z => [x, y, z])));
 
@@ -147,12 +146,31 @@ export const PIECES = {
   beam: beam('Beam 2m', 2, 1),
   pole: pole('Pole 2m', 2, 1),
   poleS: pole('Pole 1m', 1, 1),
-  bar: { ...beam('Swing bar 2m', 2, 1), size: [2, BAR, BAR], anchor: [0, -BAR / 2, 0] },
-  climbPole: { ...pole('Climbing pole 3m', 3, 1), size: [BAR, 3, BAR] },
   roof26: slope('Roof 26°', 'roof', 2, 1, 2),
   roof45: slope('Roof 45°', 'roof', 2, 2, 2),
   stairs: slope('Stairs', 'stairs', 2, 2, 2),
+  ...PARKOUR_PIECES(),
 };
+
+// Parts to hold, balance on and ride, sized to the Parkour-Movement module. Hands close round anything up to 0.2 m
+// thick. `round` is the axis of a part drawn as a cylinder; everything here still treats it as its box.
+function PARKOUR_PIECES() {
+  const p = (def, moves, extra) => ({ ...def, group: 'parkour', moves, ...extra });
+  const thick = (l, t) => ({ size: [l, t, t], anchor: [0, -t / 2, 0], round: 'x' });
+  const run = 8, drop = 2;
+  return {
+    balanceBeam: p(beam('Balance beam 4m', 4, 2), 'walk along it, best from agility 8'),
+    bar:         p(beam('Swing bar 2m', 2, 1), 'swing on it from agility 9', thick(2, 0.08)),
+    pipe:        p(beam('Pipe 4m', 4, 2), 'jump at it lengthways to hang and go along, or balance on top', thick(4, 0.12)),
+    climbPole:   p(pole('Climbing pole 3m', 3, 1), 'climb it, go round it, leap off', { size: [0.08, 3, 0.08], round: 'y' }),
+    // The back goes against a wall: that is the side the cursor holds
+    handhold:    p({ name: 'Handhold 2m', kind: 'ledge', cost: 1, size: [2, 0.2, 0.3], anchor: [0, 0, -0.15], snaps: grid([-1, 0, 1], [0], [-0.15]) }, 'grab it, shimmy along, jump to the next'),
+    log:         p({ name: 'Log 2m', kind: 'log', cost: 3, snaps: grid([-1, 0, 1], [-0.4, 0.4], [0]) }, 'vault from agility 8', thick(2, 0.8)),
+    roundTower:  p({ name: 'Round tower 4m', kind: 'tower', cost: 60, size: [4, 3, 4], round: 'y', anchor: [0, -1.5, 0], snaps: [...grid([0], [-1.5, 1.5], [0]), ...grid([-2, 2], [-1.5, 1.5], [0]), ...grid([0], [-1.5, 1.5], [-2, 2])] }, 'grab the rim and shimmy round it'),
+    // Rises along +Z like the stairs. Lines end to end are one long ride. `passable`: walkers don't bump into it
+    zipLine:     p({ name: 'Zip line 8m', kind: 'cable', cost: 2, run, rise: drop, size: [0.04, 0.04, Math.hypot(run, drop)], pitch: -Math.atan2(drop, run), anchor: [0, -drop / 2, -run / 2], snaps: [[0, -drop / 2, -run / 2], [0, drop / 2, run / 2]], passable: true }, 'jump at the high end to ride down'),
+  };
+}
 
 
 export function pieceCost(def, mat) { return Math.ceil(def.cost * 2 * mat.price); }
