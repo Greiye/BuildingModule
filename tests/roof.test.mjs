@@ -25,3 +25,18 @@ test('roofOverCells bounds footprint and wall top; roofs save/load', () => {
   const w2 = new BuildWorld(); w2.load(w.serialize());
   assert.deepEqual(w2.roofs, [r]);
 });
+
+test('showcase cottage uses new tools beside the seed house', async () => {
+  const { BuildWorld, DECOR } = await import('../core/BuildWorld.js');
+  const { withDungeonProps } = await import('../core/props.js');
+  const { buildSeed } = await import('../demo/seed.js');
+  const { buildShowcase } = await import('../demo/showcase.js');
+  const w = new BuildWorld({ decor: withDungeonProps(DECOR, true) });
+  buildSeed(w); const before = w.stats();
+  buildShowcase(w); const after = w.stats();
+  assert.ok(after.decor > before.decor + 10);
+  assert.ok(after.comfortItems > before.comfortItems);
+  assert.ok(after.propTris > 3000);
+  assert.equal(w.roofs.length, 1);
+  assert.equal(w.roofs[0].pitch, 45);
+});

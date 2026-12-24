@@ -4129,6 +4129,57 @@
     return w;
   }
 
+  // demo/showcase.js
+  function buildShowcase(w, ox = 34, oz = 0) {
+    const X1 = ox + 11, Z1 = oz + 9, H2 = 6;
+    const room = w.roomEdges([ox, 0, oz], [X1, 0, Z1], H2);
+    w.place(room.filter((c) => c.length === 3), "stone");
+    w.place(room.filter((c) => c.length === 4), "plaster");
+    w.carve(w.edgeRun([ox + 6, 1, Z1 + 1, 0], 2, 4));
+    for (const x of [ox + 3, ox + 9]) w.carve(w.edgeRun([x, 3, Z1 + 1, 0], 2, 2));
+    w.roofs = [...w.roofs || [], {
+      kind: "gable",
+      x0: ox * 0.5,
+      z0: oz * 0.5,
+      x1: (X1 + 1) * 0.5,
+      z1: (Z1 + 1) * 0.5,
+      y: (H2 + 1) * 0.5,
+      pitch: 45,
+      overhang: 0.3,
+      color: "#a85a3f"
+    }];
+    const floor2 = (type, x, z, rot = 0) => w.placeDecor(w.decorPreview(
+      type,
+      { cell: [ox + x, 0, oz + z], normal: [0, 1, 0], point: { x: (ox + x) * 0.5, y: 0.5, z: (oz + z) * 0.5 } },
+      rot
+    ));
+    floor2("propBed", 9, 2);
+    floor2("propTableLong", 3, 5);
+    floor2("propChair", 1, 5, 1);
+    floor2("propStool", 1, 4, 1);
+    floor2("propChest", 11, 1);
+    floor2("propBarrel", 11, 6);
+    floor2("propCrate", 10, 8);
+    floor2("propShelf", 5, 0);
+    floor2("propCandles", 6, 8);
+    floor2("propCoinStack", 8, 8);
+    floor2("hearth", 5, 1);
+    floor2("rug", 6, 5);
+    floor2("bookshelf", 9, 9);
+    const wall2 = (type, edge, n) => w.placeDecor(w.decorPreview(type, { edge, cell: [0, 0, 0], normal: n, point: { x: 0, y: 0, z: 0 } }));
+    wall2("torch", [ox, 4, oz + 3, 1], [1, 0, 0]);
+    wall2("banner", [ox + 8, 5, Z1 + 1, 0], [0, 0, 1]);
+    wall2("painting", [ox + 5, 4, oz, 0], [0, 0, 1]);
+    const piece = (defId, x, y, z, yaw = 0) => {
+      const pv = w.piecePreview(defId, "core", { x, y, z }, yaw, { snap: "grid" });
+      if (pv?.valid) w.placePiece(pv);
+    };
+    piece("pole", (ox + 2) * 0.5, 0, (Z1 + 3) * 0.5);
+    piece("pole", (ox + 10) * 0.5, 0, (Z1 + 3) * 0.5);
+    piece("beam", (ox + 6) * 0.5, 2, (Z1 + 3) * 0.5);
+    return { x: (ox + 6) * 0.5, z: (oz + 5) * 0.5 };
+  }
+
   // demo/parkour.js
   function buildParkourYard(w) {
     const missed = [], markers = [];
@@ -6660,7 +6711,7 @@
     const row = (a, name, on, key = "") => `<button data-m="${a}"${on == null ? "" : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`;
     const POPS = {
       view: () => row("integ", "Integrity", view.integrity, "I") + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : "") + row("power", "Power", elec.overlay, "U") + row("vines", "Vines", S.vines.on, "V") + row("light", "Lighting panel", S.light),
-      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofClear", "Remove roofs") + row("comfort", "Use nearest comfort item") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
+      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofClear", "Remove roofs") + row("comfort", "Use nearest comfort item") + row("showcase", "Generate showcase building") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
       stats: () => {
         const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
         return `<b>World totals</b><dl>${dl("Blocks", s.cells) + dl("Walls", s.walls) + dl("Pieces", s.pieces) + dl("Decor", s.decor) + dl("Power supply", `${Math.round(pw.s).toLocaleString()} W`) + dl("Power demand", `${Math.round(pw.d).toLocaleString()} W`) + dl("Wire", `${(s.wires + s.wired) * CELL} m`) + dl("Comfort items (use-based)", s.comfortItems) + dl("Resources", "wood 0 \xB7 stone 0 \xB7 iron 0 \xB7 thatch 0")}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join("")}</dl>`;
@@ -6705,6 +6756,15 @@
       comfort: () => {
         ui.pop = null;
         useNearestComfort();
+      },
+      showcase: () => {
+        ui.pop = null;
+        const c = buildShowcase(world);
+        view.dirty = true;
+        view.decorDirty = true;
+        cam.t.set(c.x, 1.2, c.z);
+        renderStats();
+        toast("Showcase cottage: smooth roof, dungeon props, comfort items");
       }
     };
     $("pop").addEventListener("click", (e) => {

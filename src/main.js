@@ -8,6 +8,7 @@ import { PlayerController } from '../core/PlayerController.js';
 import { ThreeBuildAdapter } from '../adapters/three/ThreeBuildAdapter.js';
 import { ThreePawn } from '../adapters/three/ThreePawn.js';
 import { buildSeed } from '../demo/seed.js';
+import { buildShowcase } from '../demo/showcase.js';
 import { buildParkourYard } from '../demo/parkour.js';
 import { DayNight } from '../adapters/three/DayNight.js';
 import { PowerGrid } from '../core/Electric.js';
@@ -188,7 +189,7 @@ const SHORTCUTS = [['1 to 9, 0, −, =, L', 'tools'], ['/', 'search the catalog'
 const row = (a, name, on, key = '') => `<button data-m="${a}"${on == null ? '' : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
 const POPS = {
   view: () => row('integ', 'Integrity', view.integrity, 'I') + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : '') + row('power', 'Power', elec.overlay, 'U') + row('vines', 'Vines', S.vines.on, 'V') + row('light', 'Lighting panel', S.light),
-  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
+  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + row('showcase', 'Generate showcase building') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
   stats: () => {
     const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
     return `<b>World totals</b><dl>${dl('Blocks', s.cells) + dl('Walls', s.walls) + dl('Pieces', s.pieces) + dl('Decor', s.decor) + dl('Power supply', `${Math.round(pw.s).toLocaleString()} W`) + dl('Power demand', `${Math.round(pw.d).toLocaleString()} W`) + dl('Wire', `${(s.wires + s.wired) * CELL} m`) + dl('Comfort items (use-based)', s.comfortItems) + dl('Resources', 'wood 0 · stone 0 · iron 0 · thatch 0')}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join('')}</dl>`;
@@ -203,6 +204,7 @@ const MENU = {
   roofPitch: () => { const i = ROOF_PITCHES.indexOf(S.roofPitch || 45); S.roofPitch = ROOF_PITCHES[(i + 1) % ROOF_PITCHES.length]; toast(`Roof pitch ${S.roofPitch}°`); },
   roofClear: () => { world.roofs = []; view.dirty = true; ui.pop = null; toast('Roofs removed'); },
   comfort: () => { ui.pop = null; useNearestComfort(); },
+  showcase: () => { ui.pop = null; const c = buildShowcase(world); view.dirty = true; view.decorDirty = true; cam.t.set(c.x, 1.2, c.z); renderStats(); toast('Showcase cottage: smooth roof, dungeon props, comfort items'); },
 };
 function addRoof(kind) {
   // Roof the largest connected structure only (not the whole world incl. parkour beams),
