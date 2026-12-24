@@ -5,6 +5,7 @@ import { CELL, K, unK, unEK, supportColor, LAYERS } from '../../core/BuildWorld.
 import { buildDevice } from './deviceMeshes.js';
 import { roofGeometry } from '../../core/roof.js';
 import { lodFar } from '../../core/lod.js';
+import { floorVisible } from '../../core/camera.js';
 import { previewWorldVines } from '../../core/Vines.js';
 
 export class ThreeBuildAdapter {
@@ -19,7 +20,7 @@ export class ThreeBuildAdapter {
     this.geo = { full: this.box, post: new THREE.BoxGeometry(world.thin, CELL, world.thin), arm: new THREE.BoxGeometry(CELL / 2, CELL, world.thin), half: new THREE.BoxGeometry(CELL, CELL, world.thin / 2), vpost: new THREE.BoxGeometry(world.thin * 0.98, CELL * 0.999, world.thin * 0.98) };
     this.glowMul = 1;
     this.inst = {}; this.dirty = true;
-    this.integrity = false; this.cut = { mode: 'up', x: 0, y: 0, z: 0, yaw: 0 };
+    this.integrity = false; this.cut = { mode: 'up', x: 0, y: 0, z: 0, yaw: 0 }; this.floorLevel = null;
     this.decorGroups = new Map();
     this.vines = { on: false, level: 1, seed: 1, mesh: null, dirty: false, stale: true, strips: [], wait: 0, count: 0 };
     this.debris = []; this.falling = [];
@@ -275,7 +276,13 @@ export class ThreeBuildAdapter {
     const c = this.cut, moved = Math.abs(c.yaw - yaw) > 0.04 || Math.hypot(c.x - focus.x, c.y - focus.y, c.z - focus.z) > 0.2;
     if (c.mode !== mode || (mode !== 'up' && moved)) { Object.assign(c, { mode, x: focus.x, y: focus.y, z: focus.z, yaw }); this.dirty = true; this.decorDirty = true; this.vines.dirty = true; }
   }
+  /** Floor selector: hide storeys above `level` (null = all). Visibility only. */
+  setFloor(level) {
+    if (this.floorLevel === level) return;
+    this.floorLevel = level; this.dirty = true; this.decorDirty = true; this.vines.dirty = true;
+  }
   hiddenAt(x, y, z) {
+    if (!floorVisible(y, this.floorLevel)) return true;
     const c = this.cut; if (c.mode === 'up') return false;
     if (y < c.y + 0.75) return false;
     if (Math.hypot(x - c.x, z - c.z) > 9) return false;
@@ -311,6 +318,7 @@ export class ThreeBuildAdapter {
         m.castShadow = m.receiveShadow = true;
         this._roofGroup.add(m);
       };
+      if (!floorVisible(r.y + 0.01, this.floorLevel)) continue;
       part(g.slopes, r.color || '#c9a75a');
       part(g.ends, r.wallColor || '#e4dccb');
       part(g.ridge, r.ridgeColor || '#6f4a2c');

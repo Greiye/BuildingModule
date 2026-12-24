@@ -3,6 +3,7 @@
 // warnings (worth knowing) and the numbers behind them.
 import { connectedStructure } from './BuildingFile.js';
 import { ROOF_PITCHES } from './roof.js';
+import { detectRooms } from './rooms.js';
 
 export const PROP_TRI_BUDGET = 5000;   // per room, matches the top-bar readout
 
@@ -39,6 +40,7 @@ export function validateBuilding(world, { triBudget = PROP_TRI_BUDGET } = {}) {
   const unknown = [...new Set([...world.decor.values()].map(d => d.type).filter(t => !world.decorDefs[t]))];
   if (unknown.length) issues.push(`Unknown decor types: ${unknown.join(', ')}`);
 
-  return { ok: !issues.length, issues, warnings,
-    stats: { components, nodes: nodes.length, weak, propTris: s.propTris, draws, roofs: world.roofs?.length || 0, comfortItems: s.comfortItems } };
+  const rooms = detectRooms(world);
+  return { ok: !issues.length, issues, warnings, rooms,
+    stats: { components, nodes: nodes.length, weak, propTris: s.propTris, draws, roofs: world.roofs?.length || 0, comfortItems: s.comfortItems, rooms: rooms.reduce((a, r) => a + r.count, 0) } };
 }
