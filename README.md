@@ -30,9 +30,30 @@ adapters/three/  ThreeBuildAdapter (everything visual), ThreePawn (GLB humanoid,
                  ThreeElectric (wires, device animation, power view), deviceMeshes (device models)
 assets/          soldier.gltf.json (glTF with embedded textures; source FBX + PNGs in assets/source)
 demo/seed.js     starter world
+demo/parkour.js  parkour yard
 index.html       sandbox
-tests/           node --test (43 tests)
+tests/           node --test
 ```
+
+## Parkour obstacles (Parkour-Movement)
+
+The **Block** tool has a Parkour group, sized to the agility table of the [Parkour-Movement](https://github.com/Greiye/Parkour-Movement) module (8 is a normal person):
+
+| Stamp | Size (w × h × d) | For |
+|---|---|---|
+| `lowWall` Low wall 1 m | 2 × 1 × 0.5 m | Vault, agility 8 |
+| `vaultBox` Vault box | 2 × 1 × 1 m | Long vault, 8 |
+| `midWall` Wall 2 m | 2 × 2 × 0.5 m | Jump and pull up, 8 |
+| `highWall` High wall 4 m | 2 × 4 × 0.5 m | Run up it and grab the top, 10 |
+| `ledgeWall` Ledge wall 6 m | 2 × 6 × 1 m | Hand slots at 3 and 4.5 m, 10 |
+| `runWall` Run wall 6 m | 6 × 3 × 0.5 m | Wall-run, 11 |
+| `slideGate` Slide gate | 3 × 2 × 0.5 m, 1 m gap | Slide, 7, or crawl |
+| `vaultWindow` Vault window | 3 × 3.5 × 0.5 m, sill at 1 m | Dive through, 8 |
+| `post` Post 1 m | 0.5 × 1 × 0.5 m | Precision jump, 8 |
+
+The **Piece** tool has two thin round parts: `bar` (Swing bar 2 m) and `climbPole` (Climbing pole 3 m). Ordinary parts work too: a low beam is for balancing, a high one to hang from, and half walls (1 m) are vaulted.
+
+The stamps are plain blocks, so saves and building files keep their format and Iron Sparrow loads them as they are. It leaves out the two thin pieces until its `PIECE_SIZE` list (`src/world/grid/prefab.js`) has them. **Parkour yard** (under the stats) loads a sample course, `npm run parkour-yard -- <file or folder>` writes it as a building file, and Parkour-Movement's `addons/building_module` loads building files in Godot. Drop an exported file on that demo's window to run through your own building.
 
 ## Snap modes (pieces)
 

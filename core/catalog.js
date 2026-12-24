@@ -30,7 +30,26 @@ export const STAMPS = {
   roof:   { name: 'Roof slope', size: [4, 4, 4], fn: (x, y, z) => y === z || y === z - 1 },
   door:   { name: 'Door 1×2',  size: [2, 4, 1] },
   window: { name: 'Window 1×1', size: [2, 2, 1] },
+  ...PARKOUR_STAMPS(),
 };
+
+// Obstacles sized to the Parkour-Movement module's agility table. `moves` says what each is for and the agility
+// rating it needs (8 is a normal person). They are plain 0.5 m blocks, so every reader of the save and building
+// files, Iron Sparrow's included, loads them without knowing these names.
+function PARKOUR_STAMPS() {
+  const p = (name, size, moves, fn) => ({ name, size, group: 'parkour', moves, ...(fn ? { fn } : {}) });
+  return {
+    lowWall:     p('Low wall 1 m',   [4, 2, 1],   'vault from agility 8'),
+    vaultBox:    p('Vault box',      [4, 2, 2],   'long vault from agility 8'),
+    midWall:     p('Wall 2 m',       [4, 4, 1],   'jump and pull up from agility 8'),
+    highWall:    p('High wall 4 m',  [4, 8, 1],   'run up it and grab the top from agility 10'),
+    ledgeWall:   p('Ledge wall 6 m', [6, 12, 2],  'climb from slot to slot from agility 10', (x, y, z) => z === 0 || (y !== 6 && y !== 9)),
+    runWall:     p('Run wall 6 m',   [12, 6, 1],  'wall-run from agility 11'),
+    slideGate:   p('Slide gate',     [6, 4, 1],   'slide under from agility 7, or crawl', (x, y) => y >= 2 || x === 0 || x === 5),
+    vaultWindow: p('Vault window',   [6, 7, 1],   'dive through from agility 8', (x, y) => y < 2 || y > 4 || x < 2 || x > 3),
+    post:        p('Post 1 m',       [1, 2, 1],   'precision jump from agility 8'),
+  };
+}
 
 // rule: floor | wall | ceiling | surface. fp = footprint in cells [w, d]. h, surface in metres.
 export const DECOR = {
@@ -89,6 +108,7 @@ function ELECTRIC_DECOR() {
 // Local space: origin = collider centre, +Y up, +Z forward. snaps = local snap points; anchor lands on the
 // cursor before snapping. cost = price multiplier vs one cell.
 export const T = 0.2; // piece board thickness
+const BAR = 0.08;     // thin enough to close a hand round: Parkour-Movement swings on these and climbs them
 
 const grid = (xs, ys, zs) => xs.flatMap(x => ys.flatMap(y => zs.map(z => [x, y, z])));
 
@@ -127,6 +147,8 @@ export const PIECES = {
   beam: beam('Beam 2m', 2, 1),
   pole: pole('Pole 2m', 2, 1),
   poleS: pole('Pole 1m', 1, 1),
+  bar: { ...beam('Swing bar 2m', 2, 1), size: [2, BAR, BAR], anchor: [0, -BAR / 2, 0] },
+  climbPole: { ...pole('Climbing pole 3m', 3, 1), size: [BAR, 3, BAR] },
   roof26: slope('Roof 26°', 'roof', 2, 1, 2),
   roof45: slope('Roof 45°', 'roof', 2, 2, 2),
   stairs: slope('Stairs', 'stairs', 2, 2, 2),

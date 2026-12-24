@@ -22,8 +22,23 @@
     stairs: { name: "Stairs", size: [4, 4, 4], fn: (x, y, z) => y <= z },
     roof: { name: "Roof slope", size: [4, 4, 4], fn: (x, y, z) => y === z || y === z - 1 },
     door: { name: "Door 1\xD72", size: [2, 4, 1] },
-    window: { name: "Window 1\xD71", size: [2, 2, 1] }
+    window: { name: "Window 1\xD71", size: [2, 2, 1] },
+    ...PARKOUR_STAMPS()
   };
+  function PARKOUR_STAMPS() {
+    const p = (name, size, moves, fn) => ({ name, size, group: "parkour", moves, ...fn ? { fn } : {} });
+    return {
+      lowWall: p("Low wall 1 m", [4, 2, 1], "vault from agility 8"),
+      vaultBox: p("Vault box", [4, 2, 2], "long vault from agility 8"),
+      midWall: p("Wall 2 m", [4, 4, 1], "jump and pull up from agility 8"),
+      highWall: p("High wall 4 m", [4, 8, 1], "run up it and grab the top from agility 10"),
+      ledgeWall: p("Ledge wall 6 m", [6, 12, 2], "climb from slot to slot from agility 10", (x, y, z) => z === 0 || y !== 6 && y !== 9),
+      runWall: p("Run wall 6 m", [12, 6, 1], "wall-run from agility 11"),
+      slideGate: p("Slide gate", [6, 4, 1], "slide under from agility 7, or crawl", (x, y) => y >= 2 || x === 0 || x === 5),
+      vaultWindow: p("Vault window", [6, 7, 1], "dive through from agility 8", (x, y) => y < 2 || y > 4 || x < 2 || x > 3),
+      post: p("Post 1 m", [1, 2, 1], "precision jump from agility 8")
+    };
+  }
   var DECOR = {
     table: { name: "Table", rule: "floor", fp: [2, 2], h: 0.78, surface: 0.78, price: 40 },
     chair: { name: "Chair", rule: "floor", fp: [1, 1], h: 0.95, price: 20 },
@@ -68,6 +83,7 @@
     };
   }
   var T = 0.2;
+  var BAR = 0.08;
   var grid = (xs, ys, zs) => xs.flatMap((x) => ys.flatMap((y) => zs.map((z) => [x, y, z])));
   var floor = (name, w, d, cost) => ({
     name,
@@ -120,6 +136,8 @@
     beam: beam("Beam 2m", 2, 1),
     pole: pole("Pole 2m", 2, 1),
     poleS: pole("Pole 1m", 1, 1),
+    bar: { ...beam("Swing bar 2m", 2, 1), size: [2, BAR, BAR], anchor: [0, -BAR / 2, 0] },
+    climbPole: { ...pole("Climbing pole 3m", 3, 1), size: [BAR, 3, BAR] },
     roof26: slope("Roof 26\xB0", "roof", 2, 1, 2),
     roof45: slope("Roof 45\xB0", "roof", 2, 2, 2),
     stairs: slope("Stairs", "stairs", 2, 2, 2)
@@ -1994,9 +2012,9 @@
     let landing = null;
     if (floors === 2) {
       const sx = x0, sz = z1 + 1, top = levelY(1), stair = [];
-      for (let i = 0; i <= H + 1; i++) for (let k = base; k <= base + 1 + Math.min(i, H); k++) for (const dz of [0, 1]) stair.push([sx + i, k, sz + dz]);
+      for (let i = 0; i <= H + 2; i++) for (let k = base; k <= base + Math.min(i, H + 1); k++) for (const dz of [0, 1]) stair.push([sx + i, k, sz + dz]);
       if (!world.place(stair, mats.trim).valid) return null;
-      const dc = sx + H + 1;
+      const dc = sx + H + 2;
       world.carve(world.edgeRun([dc, top + 1, z1 + 1, 0], 2, 4));
       for (const t of [dc - 1, dc]) storeys[1].reserved.add(K(t, top + 1, z1));
       landing = [dc, z1];
@@ -3846,6 +3864,68 @@
     return w;
   }
 
+  // demo/parkour.js
+  function buildParkourYard(w) {
+    const missed = [], markers = [];
+    const put = (id, x, z, m = "stone", y = 0, r = 0) => {
+      if (!w.place(w.stampCells(id, [x, y, z], r), m).valid) missed.push(`${id} at ${x},${y},${z}`);
+    };
+    const block = (x, y, z, sx, sy, sz, m) => {
+      const cells = [];
+      for (let i = 0; i < sx; i++) for (let j = 0; j < sy; j++) for (let k = 0; k < sz; k++) cells.push([x + i, y + j, z + k]);
+      if (!w.place(cells, m).valid) missed.push(`block at ${x},${y},${z}`);
+    };
+    const piece = (id, m, x, y, z, yaw = 0) => {
+      const pv = w.evaluatePiece(id, m, { x, y, z }, yaw);
+      if (!pv.valid || !w.placePiece(pv)) missed.push(`${id} at ${x},${y},${z}`);
+    };
+    const station = (title, hint, rating, x, z, y = 0) => markers.push({ kind: "station", title, hint, rating, x, y, z });
+    put("lowWall", -30, 12, "brick");
+    put("lowWall", -30, 24, "brick");
+    put("vaultBox", -30, 36, "wood");
+    station("Low walls", "Run at each low wall and jump just before it. The last one is a metre thick", 8, -15, 0);
+    put("midWall", -18, 12, "brick");
+    station("2 m wall", "Jump at the wall while holding forward, and pull yourself up", 8, -9, 2);
+    put("highWall", -6, 12, "stone");
+    station("High wall", "Run straight at it and jump: a few steps up, grab the top, then jump to climb over", 10, -3, 0);
+    put("ledgeWall", -6, 36, "stone", 0, 2);
+    station("Ledge wall", "Jump and grab the first slot, jump up to the next, then climb over the top", 10, -3, 14);
+    put("slideGate", 6, 14, "iron");
+    put("slideGate", 6, 17, "iron");
+    put("vaultWindow", 6, 32, "plaster");
+    station("Slide gate and window", "Slide under the gates, then run at the window and jump to dive through", 8, 3, 0);
+    put("runWall", 20, 16, "marble", 0, 1);
+    station("Run wall", "Run beside the wall and jump: hold forward to stay on it", 12, 9.4, 0);
+    block(28, 0, 2, 4, 2, 4, "wood");
+    for (const z of [9, 13, 17]) put("post", 30, z, "stone");
+    for (const z of [10.25, 12.25, 14.25]) {
+      piece("poleS", "core", 15.25, 0.5, z - 0.9);
+      piece("beam", "core", 15.25, 1.1, z, Math.PI / 2);
+    }
+    station("Posts and beam", "Jump from post to post, then walk along the beam", 10, 15.25, 2.5, 1);
+    block(28, 0, 36, 4, 2, 4, "wood");
+    for (const z of [21.7, 24.7]) {
+      for (const x of [14.35, 16.15]) {
+        piece("pole", "core", x, 1, z);
+        piece("poleS", "core", x, 2.5, z);
+      }
+      piece("bar", "iron", 15.25, 3.04, z);
+    }
+    station("Bars", "Run and jump at the bar, push with the swing, and let go at the front to reach the next", 12, 15.25, 19, 1);
+    piece("climbPole", "iron", 15.25, 1.5, 29);
+    piece("climbPole", "iron", 15.25, 4.5, 29);
+    block(28, 0, 62, 4, 6, 4, "wood");
+    station("Climbing pole", "Jump at the pole, climb it, then leap across to the platform", 10, 15.25, 27.6);
+    const plan = planInterior({ seed: 5, theme: "outpost", size: [16, 12], floors: 2, site: { x: -30, z: 6 }, ground: 0 });
+    const built = plan && buildInterior(w, plan);
+    if (!built?.ok) missed.push("building");
+    else station("A generated building", "Go in by the door, or round the back and up the outside stairs. Climb onto the roof any way you like", 10, -24.25, 3);
+    w.markers = [...w.markers, ...markers];
+    w.undoStack.length = 0;
+    w.redoStack.length = 0;
+    return { missed, stations: markers.length };
+  }
+
   // adapters/three/DayNight.js
   var SKY = [[0, "#09111f"], [4.5, "#0d1a30"], [5.8, "#5a5a78"], [6.6, "#e3a47c"], [8, "#a9c2c9"], [16.8, "#a9c2c9"], [18.2, "#e08a5c"], [19.2, "#4a3e5e"], [20.3, "#111d35"], [24, "#09111f"]];
   var clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -4654,10 +4734,11 @@
       const s = world.stats();
       const bom = Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => `<span><span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)} <b>${n}</b></span>`).join("");
       const pw = grid2.nets.reduce((a, n) => n.devices.length ? { s: a.s + n.supply, d: a.d + n.demand } : a, { s: 0, d: 0 });
-      $("stats").innerHTML = `<div>Blocks <b>${s.cells}</b> \xB7 Walls <b>${s.walls}</b> \xB7 Pieces <b>${s.pieces}</b> \xB7 Decor <b>${s.decor}</b> \xB7 Cost <b>${s.cost.toLocaleString()}</b></div><div>Power <b>${Math.round(pw.s).toLocaleString()}</b> W supply \xB7 <b>${Math.round(pw.d).toLocaleString()}</b> W demand \xB7 Wire <b>${(s.wires + s.wired) * CELL}</b> m</div><div class="bom">${bom}</div><div class="legend"><em></em>grounded <i></i> support</div><div class="row"><button id="save">Save</button><button id="load">Load</button><button id="reset">Reset</button><button id="exportBtn" aria-pressed="${EX.open}">Export building</button></div>`;
+      $("stats").innerHTML = `<div>Blocks <b>${s.cells}</b> \xB7 Walls <b>${s.walls}</b> \xB7 Pieces <b>${s.pieces}</b> \xB7 Decor <b>${s.decor}</b> \xB7 Cost <b>${s.cost.toLocaleString()}</b></div><div>Power <b>${Math.round(pw.s).toLocaleString()}</b> W supply \xB7 <b>${Math.round(pw.d).toLocaleString()}</b> W demand \xB7 Wire <b>${(s.wires + s.wired) * CELL}</b> m</div><div class="bom">${bom}</div><div class="legend"><em></em>grounded <i></i> support</div><div class="row"><button id="save">Save</button><button id="load">Load</button><button id="reset">Reset</button><button id="yard">Parkour yard</button><button id="exportBtn" aria-pressed="${EX.open}">Export building</button></div>`;
       $("save").onclick = save;
       $("load").onclick = load;
       $("reset").onclick = resetClick;
+      $("yard").onclick = yardClick;
       $("exportBtn").onclick = () => openExport(!EX.open);
     }, renderUI = function() {
       const cutL = { up: "Walls up", cut: "Cutaway", down: "Walls down" }[S.cut];
@@ -4665,7 +4746,7 @@
       $("acts").innerHTML = `<button id="undo" ${world.undoStack.length ? "" : "disabled"}>Undo</button><button id="redo" ${world.redoStack.length ? "" : "disabled"}>Redo</button><button id="rot" aria-label="Rotate">\u27F3 <kbd>Q/E</kbd></button>` + btn("copyBtn", "Copy part", sampling, "<kbd>T</kbd>") + `<span class="sep"></span>` + btn("fpBtn", "First person", S.fp, "<kbd>F</kbd>") + btn("pawnBtn", "Pawn build", S.pawn, "<kbd>P</kbd>") + (S.pawn || pawn.busy ? btn("pawnSpd", `Speed ${S.pawnSpeed}\xD7`, false) + `<button id="pawnStop" ${pawn.busy ? "" : "disabled"}>Clear jobs</button>` : "") + `<span class="sep"></span>` + btn("cut", cutL, S.cut !== "up", "") + btn("integ", "Integrity", view.integrity) + btn("powBtn", "Power", elec.overlay, "<kbd>U</kbd>") + btn("lightBtn", "Light", S.light) + btn("vineBtn", "Vines", S.vines.on, "<kbd>V</kbd>");
       let ctx = "";
       if (S.tool === "wall" || S.tool === "room") ctx = [2, 4, 6, 8].map((h) => btn("h-" + h, `${h * CELL} m tall`, S.h === h)).join("") + '<span class="sep"></span>' + btn("th-1", `Edge walls ${world.thin} m`, S.thin) + btn("th-0", `Block walls ${CELL} m`, !S.thin);
-      else if (["block", "carve", "replace", "paint"].includes(S.tool)) ctx = STAMPS2.map((id) => btn("s-" + id, world.stamps[id].name, S.stamp === id)).join("");
+      else if (["block", "carve", "replace", "paint"].includes(S.tool)) ctx = STAMPS2.map((id, i) => (world.stamps[id].group !== world.stamps[STAMPS2[i - 1]]?.group && i ? '<span class="sep"></span><span class="lbl">Parkour</span>' : "") + btn("s-" + id, world.stamps[id].name, S.stamp === id)).join("");
       if (S.tool === "paint") ctx += '<span class="sep"></span>' + PAINT.map((c, i) => `<button id="pc-${i}" aria-pressed="${S.paint === c}" aria-label="Paint ${c}"><span class="sw" style="background:${c}"></span></button>`).join("") + btn("pc-x", "Clear paint", S.paint === null);
       if (S.tool === "decor") ctx = DECOR2.map((id) => btn("d-" + id, world.decorDefs[id].name, S.decor === id)).join("");
       if (S.tool === "piece") ctx = PIECES2.map((id) => btn("pc_" + id, world.pieceDefs[id].name, S.piece === id)).join("") + '<span class="sep"></span>' + SNAPS.map(([id, n]) => btn("sn-" + id, n, S.snap === id, id === "auto" ? "<kbd>Tab</kbd>" : "")).join("") + (S.snap === "point" ? btn("cr-p", "\u25C0", false, "<kbd>Z</kbd>") + `<span class="lbl">Corner ${S.corner % world.pieceDefs[S.piece].snaps.length + 1}/${world.pieceDefs[S.piece].snaps.length}</span>` + btn("cr-n", "\u25B6", false, "<kbd>X</kbd>") : "");
@@ -5233,6 +5314,24 @@
       view.setMarkers([], S.gen.markers);
       renderUI();
       toast("World reset");
+    }, yardClick = function() {
+      if (!yardArm) {
+        yardArm = 1;
+        toast("This replaces the world. Tap Parkour yard again to confirm");
+        setTimeout(() => yardArm = 0, 2500);
+        return;
+      }
+      yardArm = 0;
+      pawn.cancel();
+      world.terrain.h.fill(0);
+      world.terrain.layer.fill(0);
+      world.terrain.version++;
+      world.load({});
+      buildParkourYard(world);
+      world.load(world.serialize());
+      view.setMarkers(world.markers, S.gen.markers);
+      renderUI();
+      toast("Parkour yard loaded");
     }, updateCam = function() {
       if (S.fp) {
         const e = player.eye;
@@ -5458,7 +5557,7 @@
         P.cells = cells;
         P.chk = chk;
         view.ghostCells(chk.add.length ? cells : [], chk.valid ? supportColor(chk.ratio, false) : "#ff3b30");
-        status(chk.valid ? `${world.stamps[S.stamp].name} \xB7 ${mat.name} \xB7 ${chk.add.length} blocks \xB7 weakest ${Math.round(chk.ratio * 100)}% \xB7 cost ${chk.cost}` : chk.reason, !chk.valid);
+        status(chk.valid ? `${world.stamps[S.stamp].name} \xB7 ${mat.name} \xB7 ${chk.add.length} blocks \xB7 weakest ${Math.round(chk.ratio * 100)}% \xB7 cost ${chk.cost}${world.stamps[S.stamp].moves ? " \xB7 " + world.stamps[S.stamp].moves : ""}` : chk.reason, !chk.valid);
         return lastPrev = P;
       }
       if (h.ground) {
@@ -6083,6 +6182,7 @@
     });
     const KEY = "hybrid-build-save";
     let resetArm = 0;
+    let yardArm = 0;
     addEventListener("resize", () => {
       resize2();
       layout();
