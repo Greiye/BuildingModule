@@ -13,6 +13,8 @@ import { planInterior, buildInterior, THEMES } from '../core/InteriorGen.js';
 import { bakeFittings } from '../adapters/three/bakeFittings.js';
 import { connectedStructure, boundsOf, toBuildingFile, buildingFileName, measureSave, guessFront, extractStructure, DISTRICTS } from '../core/BuildingFile.js';
 import { VINE_LEVELS } from '../core/Vines.js';
+import { makeThumbs } from './thumbs.js';
+import { icon } from './icons.js';
 import soldier from '../assets/soldier.gltf.json';
 {
 const THREE = window.THREE, $ = id => document.getElementById(id);
@@ -53,12 +55,11 @@ const pawnView = new ThreePawn({ THREE, scene, gltf: soldier });
 const placeTrees = () => trees.forEach(t => t.position.set(t.userData.xz[0], world.terrain.heightAt(...t.userData.xz) - 0.1, t.userData.xz[1]));
 const MATS = Object.keys(world.mats), STAMPS = Object.keys(world.stamps), PIECES = Object.keys(world.pieceDefs);
 const DECOR = Object.keys(world.decorDefs).filter(id => !world.decorDefs[id].elec), DEVICES = Object.keys(world.decorDefs).filter(id => world.decorDefs[id].elec);
-const EL_MODES = [['wire', 'Wire'], ['wired', 'Wire in walls'], ['device', 'Devices'], ['use', 'Use']];
 const PAINT = ['#2f8f86', '#4f7a3a', '#8e3b3b', '#c9a14a', '#3c5a8f', '#e9e4d6', '#2b2b2e', '#b56a8a'];
 const TOOLS = [['wall', 'Wall'], ['room', 'Room'], ['block', 'Block'], ['piece', 'Piece'], ['carve', 'Carve'], ['replace', 'Replace'], ['paint', 'Paint'], ['decor', 'Decorate'], ['terrain', 'Terrain'], ['strike', 'Strike'], ['repair', 'Repair'], ['interior', 'Interior'], ['electric', 'Electric']];
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 'l'];
 const TERR = [['raise', 'Raise'], ['lower', 'Lower'], ['flatten', 'Flatten'], ['smooth', 'Smooth'], ['paint', 'Paint ground']];
-const S = { tool: 'room', mat: 'plaster', stamp: 'b1', decor: 'table', piece: 'floor', yaw: 0, paint: PAINT[0], h: 6, r: 0, cut: 'up', thin: true, light: innerWidth > 900 && innerHeight > 600,
+const S = { tool: 'room', mat: 'plaster', stamp: 'b1', decor: 'table', piece: 'floor', yaw: 0, paint: PAINT[0], h: 6, r: 0, cut: 'up', thin: true, light: false,
   el: { mode: 'wire', dev: 'walllamp' },
   terr: { op: 'raise', layer: 1, size: 3, strength: 0.5 }, pawn: false, pawnSpeed: 1, fp: false, snap: 'auto', corner: 0,
   gen: { theme: 'tenement', size: [16, 12], floors: 1, seed: (Math.random() * 1e6) | 0, markers: true },
@@ -82,92 +83,167 @@ let toastT;
 const toast = (m, bad) => { const t = $('toast'); t.textContent = m; t.style.color = bad ? 'var(--bad)' : ''; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 1300); };
 const status = (m, bad) => { const s = $('status'); s.textContent = m; s.classList.toggle('bad', !!bad); };
 const btn = (id, label, on, extra = '') => `<button id="${id}" aria-pressed="${!!on}">${extra}${esc(label)}</button>`;
+/* The catalog, after The Sims' build mode: pick a category, pick a picture, and only that item's options show.
+   Each item names the tool it uses, the state it sets and the picture that stands for it. */
+const material = () => S.mat, thin = () => (S.thin ? 1 : 0);
+const CATS = [['build', 'Build'], ['edit', 'Edit'], ['furnish', 'Furnish'], ['terrain', 'Terrain'], ['power', 'Power'], ['generate', 'Generate']];
+const ITEMS = [
+  { cat: 'build', tab: 'Structure', name: 'Room', tool: 'room', thumb: () => `room:${material()}:${thin()}` },
+  { cat: 'build', tab: 'Structure', name: 'Wall', tool: 'wall', thumb: () => `wall:${material()}:${thin()}` },
+  ...PIECES.map(id => ({ cat: 'build', tab: world.pieceDefs[id].group === 'parkour' ? 'Parkour' : 'Structure', name: world.pieceDefs[id].name, tip: world.pieceDefs[id].moves, tool: 'piece', on: () => S.piece === id, set: () => { S.piece = id; S.corner = 0; }, thumb: () => `piece:${id}:${material()}` })),
+  ...STAMPS.map(id => ({ cat: 'build', tab: world.stamps[id].group === 'parkour' ? 'Parkour' : 'Blocks', name: world.stamps[id].name, tip: world.stamps[id].moves, tool: 'block', on: () => S.stamp === id, set: () => { S.stamp = id; }, thumb: () => `stamp:${id}:${material()}` })),
+  { cat: 'edit', name: 'Carve', tool: 'carve', icon: 'carve', tip: 'Remove blocks, walls, pieces or furniture' },
+  { cat: 'edit', name: 'Replace', tool: 'replace', icon: 'replace', tip: 'Swap the material' },
+  { cat: 'edit', name: 'Paint', tool: 'paint', icon: 'paint' },
+  { cat: 'edit', name: 'Damage', tool: 'strike', icon: 'strike', tip: 'Hit a part to test how it holds up' },
+  { cat: 'edit', name: 'Repair', tool: 'repair', icon: 'repair' },
+  ...DECOR.map(id => { const d = world.decorDefs[id]; return { cat: 'furnish', tab: d.glow && id !== 'hearth' ? 'Lights' : d.rule === 'wall' ? 'Wall' : d.rule === 'surface' ? 'Tabletop' : 'Furniture', name: d.name, cost: d.price, tool: 'decor', on: () => S.decor === id, set: () => { S.decor = id; }, thumb: () => `decor:${id}` }; }),
+  ...TERR.filter(([id]) => id !== 'paint').map(([id, name]) => ({ cat: 'terrain', tab: 'Shape', name, tool: 'terrain', icon: id, on: () => S.terr.op === id, set: () => { S.terr.op = id; } })),
+  ...LAYERS.map((l, i) => ({ cat: 'terrain', tab: 'Ground', name: l.name, tool: 'terrain', color: l.color, on: () => S.terr.op === 'paint' && S.terr.layer === i, set: () => { S.terr.op = 'paint'; S.terr.layer = i; } })),
+  ...[['wire', 'Wire'], ['wired', 'Wire in walls'], ['use', 'Use a device']].map(([id, name]) => ({ cat: 'power', tab: 'Wiring', name, tool: 'electric', icon: id, on: () => S.el.mode === id, set: () => { S.el.mode = id; } })),
+  ...DEVICES.map(id => { const d = world.decorDefs[id], t = d.elec.type; return { cat: 'power', tab: ['source', 'solar', 'battery', 'mains'].includes(t) ? 'Supply' : t === 'load' ? 'Devices' : 'Controls', name: d.name, cost: d.price, tool: 'electric', on: () => S.el.mode === 'device' && S.el.dev === id, set: () => { S.el.mode = 'device'; S.el.dev = id; }, thumb: () => `decor:${id}` }; }),
+  ...Object.entries(THEMES).map(([id, t]) => ({ cat: 'generate', name: t.name, tool: 'interior', icon: 'generate', tip: 'A whole furnished building', on: () => S.gen.theme === id, set: () => { S.gen.theme = id; } })),
+];
+const thumb = makeThumbs({ THREE, view, world });
+const ui = { cat: 'build', tab: 'Structure', q: '', fold: false, pop: null, last: {}, tiles: '' };
+const itemOn = it => it.tool === S.tool && (!it.on || it.on());
+const TABS = { build: ['Structure', 'Blocks', 'Parkour'], furnish: ['Furniture', 'Wall', 'Lights', 'Tabletop'], terrain: ['Shape', 'Ground'], power: ['Wiring', 'Supply', 'Controls', 'Devices'] };
+/** Opens the catalog where the active tool lives, so shortcuts and the eyedropper show what they picked. */
+function showActive() {
+  const it = ITEMS.find(itemOn); if (!it) return;
+  ui.cat = it.cat; ui.tab = it.tab; ui.last[it.cat] = it;
+}
+function pickItem(it) {
+  it.set?.(); const q = ui.q; setTool(it.tool); ui.q = q; renderUI();
+  if (it.tool === 'electric') status(EL_HINT[S.el.mode]);
+}
+const seg = (label, act, opts, cur, cls = '') => `<div class="opt ${cls}" role="group" aria-label="${label}"><span>${label}</span><div class="seg">${opts.map(([v, n]) => `<button data-o="${act}" data-v="${v}" aria-pressed="${v === cur}">${esc(n)}</button>`).join('')}</div></div>`;
+const swatches = (label, act, list, cur, extra = '') => `<div class="opt" role="group" aria-label="${label}"><span>${label}</span><div class="sws">${list.map(([v, n, c]) => `<button class="swb" data-o="${act}" data-v="${v}" aria-pressed="${v === cur}" aria-label="${esc(n)}" title="${esc(n)}" style="--c:${c}"></button>`).join('')}${extra}</div></div>`;
+const pickList = (label, act, opts, cur) => `<label class="opt"><span>${label}</span><select data-o="${act}">${opts.map(([v, n]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+/** Only what the active tool can use. */
+function optionsHtml() {
+  const t = S.tool, out = [];
+  if (['wall', 'room', 'block', 'replace', 'piece'].includes(t)) out.push(swatches(`Material: ${world.mats[S.mat].name}`, 'mat', MATS.map(id => [id, world.mats[id].name, world.mats[id].color]), S.mat));
+  if (t === 'wall' || t === 'room') out.push(seg('Height', 'h', [2, 4, 6, 8].map(h => [h, `${h * CELL} m`]), S.h), seg('Thickness', 'thin', [[1, `Thin ${world.thin} m`], [0, `Block ${CELL} m`]], S.thin ? 1 : 0));
+  if (t === 'paint') out.push(swatches('Colour', 'paint', PAINT.map((c, i) => [i, `Colour ${i + 1}`, c]), PAINT.indexOf(S.paint), `<button data-o="paint" data-v="-1" aria-pressed="${S.paint === null}">None</button>`));
+  if (['carve', 'replace', 'paint'].includes(t)) out.push(pickList('Area', 'stamp', STAMPS.map(id => [id, world.stamps[id].name]), S.stamp));
+  if (t === 'piece') {
+    const n = world.pieceDefs[S.piece].snaps.length;
+    out.push(pickList('Snap', 'snap', SNAPS, S.snap));
+    if (S.snap === 'point') out.push(`<div class="opt" role="group" aria-label="Corner"><span>Corner ${S.corner % n + 1} of ${n}</span><div class="seg"><button data-o="corner" data-v="-1" title="Z">Previous</button><button data-o="corner" data-v="1" title="X">Next</button></div></div>`);
+  }
+  if (t === 'terrain') out.push(seg('Brush', 'size', [1.5, 3, 5, 8].map(r => [r, `${r} m`]), S.terr.size), seg('Strength', 'strength', [[0.25, 'Gentle'], [0.5, 'Medium'], [1, 'Strong']], S.terr.strength));
+  if (t === 'electric') out.push(seg('Mains power', 'mains', [[1, 'On'], [0, 'Off']], grid.mains ? 1 : 0));
+  if (t === 'interior') out.push(seg('Size', 'gsize', GEN_SIZES.map(([w, d], i) => [i, `${w * CELL}×${d * CELL} m`]), GEN_SIZES.findIndex(s => s[0] === S.gen.size[0])), seg('Floors', 'gfloors', [[1, '1'], [2, '2']], S.gen.floors, 'half'),
+    `<div class="opt half" role="group" aria-label="Game markers"><span>Game markers</span><div class="seg"><button data-o="markers" aria-pressed="${S.gen.markers}">Show</button><button data-o="clearmarkers">Clear</button></div></div>`,
+    `<div class="opt"><label for="gseed">Seed</label><div class="seg"><input id="gseed" data-o="seed" inputmode="numeric" value="${S.gen.seed}"><button data-o="newseed">New</button></div></div>`);
+  return out.join('');
+}
+const OPT = {
+  mat: v => { S.mat = v; }, h: v => { S.h = +v; }, thin: v => { S.thin = v === '1'; }, stamp: v => { S.stamp = v; }, snap: v => { S.snap = v; },
+  paint: v => { S.paint = PAINT[v] ?? null; }, corner: v => cycleCorner(+v), size: v => { S.terr.size = +v; }, strength: v => { S.terr.strength = +v; },
+  mains: v => { if (grid.mains !== (v === '1')) { grid.setMains(v === '1'); toast(grid.mains ? 'Mains power restored' : 'Mains power cut'); } },
+  gsize: v => { S.gen.size = GEN_SIZES[v]; }, gfloors: v => { S.gen.floors = +v; }, seed: v => { S.gen.seed = (parseInt(v, 10) >>> 0) || 1; }, newseed: () => { S.gen.seed = (Math.random() * 1e6) | 0; },
+  markers: () => { S.gen.markers = !S.gen.markers; view.setMarkers(world.markers, S.gen.markers); }, clearmarkers: () => { world.markers = []; view.setMarkers([], S.gen.markers); toast('Markers cleared'); },
+};
+$('opts').addEventListener('click', e => { const b = e.target.closest('button[data-o]'); if (b) { OPT[b.dataset.o](b.dataset.v); renderUI(); } });
+$('opts').addEventListener('change', e => { if (e.target.dataset.o) { OPT[e.target.dataset.o](e.target.value); renderUI(); canvas.focus(); } });
+function renderTiles() {
+  const q = ui.q.trim().toLowerCase(), hit = it => it.name.toLowerCase().includes(q) || it.cat.includes(q) || it.tab?.toLowerCase().includes(q);
+  const list = ITEMS.map((it, i) => [it, i]).filter(([it]) => (q ? hit(it) : it.cat === ui.cat && it.tab === ui.tab)), el = $('tiles');
+  const key = list.map(x => x[1]).join() + (q && !list.length ? q : '');
+  if (key !== ui.tiles) {
+    ui.tiles = key; el.scrollTop = el.scrollLeft = 0;
+    el.innerHTML = list.map(([it, i]) => `<button class="tile" data-i="${i}" title="${esc(it.name + (it.tip ? ': ' + it.tip : '') + (it.cost ? ', cost ' + it.cost : ''))}">${it.thumb ? '<img alt="" decoding="sync">' : it.color ? `<i class="ground" style="background:${it.color}"></i>` : icon(it.icon)}<span>${esc(it.name)}</span></button>`).join('')
+      || `<p class="none">Nothing is called “${esc(ui.q.trim())}”. Try “wall”, “roof” or “lamp”.</p>`;
+  }
+  el.querySelectorAll('.tile').forEach(b => { const it = ITEMS[b.dataset.i]; b.setAttribute('aria-pressed', itemOn(it)); if (it.thumb) thumb(b.firstChild, it.thumb()); });
+}
+$('tiles').addEventListener('click', e => { const b = e.target.closest('.tile'); if (b) pickItem(ITEMS[b.dataset.i]); });
+$('cats').innerHTML = CATS.map(([id, n]) => `<button data-c="${id}">${icon(id)}<span>${n}</span></button>`).join('');
+$('cats').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.dataset.c, same = id === ui.cat && !ui.q; $('q').value = ui.q = '';
+  if (same) { ui.fold = !ui.fold; renderUI(); return; }
+  ui.fold = false; pickItem(ui.last[id] || ITEMS.find(it => it.cat === id));
+});
+$('tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { ui.tab = b.dataset.t; ui.fold = false; $('q').value = ui.q = ''; renderUI(); } });
+$('q').addEventListener('input', e => { ui.q = e.target.value; ui.fold = false; renderUI(); });
+$('q').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { $('q').value = ui.q = ''; showActive(); renderUI(); canvas.focus(); }
+  if (e.key === 'Enter') { const b = $('tiles').querySelector('.tile'); if (b) { pickItem(ITEMS[b.dataset.i]); canvas.focus(); } }
+});
+$('fold').onclick = () => { ui.fold = !ui.fold; renderUI(); };
+
+// ---------- top bar and its menus ----------
+const SHORTCUTS = [['1 to 9, 0, −, =, L', 'tools'], ['/', 'search the catalog'], ['Q, E', 'rotate'], ['T or middle-click', 'copy a part'], ['Delete', 'remove the part under the cursor'], ['G', 'next material'], ['Tab, Z, X', 'snap mode and corner (pieces)'], ['Shift', 'free placement, paint a whole surface, dig'], ['Ctrl-drag', 'erase walls or wire'], ['Ctrl+Z, Ctrl+Y', 'undo, redo'],
+  ['Right-drag, wheel', 'look around, zoom'], ['W A S D, Space, C', 'move, up, down'], ['K', 'walls up, cutaway, down'], ['I', 'integrity view'], ['U', 'power view'], ['V', 'vines'], ['R', 'use a switch or device'], ['F', 'first person'], ['P', 'pawn build']];
+const row = (a, name, on, key = '') => `<button data-m="${a}"${on == null ? '' : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
+const POPS = {
+  view: () => row('integ', 'Integrity', view.integrity, 'I') + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : '') + row('power', 'Power', elec.overlay, 'U') + row('vines', 'Vines', S.vines.on, 'V') + row('light', 'Lighting panel', S.light),
+  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
+  stats: () => {
+    const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+    return `<b>World totals</b><dl>${dl('Blocks', s.cells) + dl('Walls', s.walls) + dl('Pieces', s.pieces) + dl('Decor', s.decor) + dl('Power supply', `${Math.round(pw.s).toLocaleString()} W`) + dl('Power demand', `${Math.round(pw.d).toLocaleString()} W`) + dl('Wire', `${(s.wires + s.wired) * CELL} m`)}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join('')}</dl>`;
+  },
+  keys: () => `<b>Shortcuts</b><dl class="keys">${SHORTCUTS.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`,
+};
+const powerTotals = () => grid.nets.reduce((a, n) => (n.devices.length ? { s: a.s + n.supply, d: a.d + n.demand } : a), { s: 0, d: 0 });
+const MENU = {
+  integ: toggleIntegrity, power: togglePower, vines: toggleVines, light: () => { S.light = !S.light; ui.pop = null; renderLight(); },
+  load: () => { ui.pop = null; load(); }, reset: () => resetClick(), yard: () => yardClick(), stats: () => { ui.pop = 'stats'; }, keys: () => { ui.pop = 'keys'; },
+};
+function toggleIntegrity() { view.setIntegrity(!view.integrity); if (view.integrity && elec.overlay) elec.setOverlay(false); renderUI(); }
+function renderPop() {
+  const el = $('pop'); el.hidden = !ui.pop; el.classList.toggle('left', ui.pop === 'view');
+  if (ui.pop) el.innerHTML = POPS[ui.pop]();
+  $('viewBtn').setAttribute('aria-expanded', ui.pop === 'view'); $('menuBtn').setAttribute('aria-expanded', !!ui.pop && ui.pop !== 'view');
+}
+$('pop').addEventListener('click', e => { const b = e.target.closest('button[data-m]'); if (b) { MENU[b.dataset.m](); renderUI(); } });
+$('viewBtn').onclick = () => { ui.pop = ui.pop === 'view' ? null : 'view'; renderPop(); };
+$('menuBtn').onclick = () => { ui.pop = ui.pop && ui.pop !== 'view' ? null : 'menu'; renderPop(); };
+document.addEventListener('pointerdown', e => { if (ui.pop && !e.target.closest('#pop, #viewBtn, #menuBtn')) { ui.pop = null; renderPop(); } });
+for (const [id, ic] of [['undo', 'undo'], ['redo', 'redo'], ['copyBtn', 'dropper'], ['rot', 'rotate'], ['fpBtn', 'person'], ['pawnBtn', 'worker'], ['viewBtn', 'eye'], ['menuBtn', 'menu'], ['fold', 'fold']]) $(id).innerHTML = icon(ic);
+$('undo').onclick = undo; $('redo').onclick = redo; $('rot').onclick = () => rotate(1); $('copyBtn').onclick = () => setSampling(!sampling);
+$('cut').onclick = cycleCut; $('fpBtn').onclick = toggleFP; $('pawnBtn').onclick = togglePawn;
+$('save').onclick = save; $('exportBtn').onclick = () => openExport(!EX.open);
+$('pawnSpd').onclick = () => { S.pawnSpeed = { 1: 3, 3: 10, 10: 1 }[S.pawnSpeed]; pawn.timeScale = S.pawnSpeed; renderUI(); };
+$('pawnStop').onclick = () => { pawn.cancel(); toast('Jobs cleared'); renderUI(); };
+
 function renderStats() {
-  const s = world.stats();
-  const bom = Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => `<span><span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)} <b>${n}</b></span>`).join('');
-  const pw = grid.nets.reduce((a, n) => (n.devices.length ? { s: a.s + n.supply, d: a.d + n.demand } : a), { s: 0, d: 0 });
-  $('stats').innerHTML = `<div>Blocks <b>${s.cells}</b> · Walls <b>${s.walls}</b> · Pieces <b>${s.pieces}</b> · Decor <b>${s.decor}</b> · Cost <b>${s.cost.toLocaleString()}</b></div><div>Power <b>${Math.round(pw.s).toLocaleString()}</b> W supply · <b>${Math.round(pw.d).toLocaleString()}</b> W demand · Wire <b>${(s.wires + s.wired) * CELL}</b> m</div><div class="bom">${bom}</div><div class="legend"><em></em>grounded <i></i> support</div><div class="row"><button id="save">Save</button><button id="load">Load</button><button id="reset">Reset</button><button id="yard">Parkour yard</button><button id="exportBtn" aria-pressed="${EX.open}">Export building</button></div>`;
-  $('save').onclick = save; $('load').onclick = load; $('reset').onclick = resetClick; $('yard').onclick = yardClick;
-  $('exportBtn').onclick = () => openExport(!EX.open);
+  $('cost').textContent = world.stats().cost.toLocaleString();
+  $('exportBtn').setAttribute('aria-pressed', EX.open);
+  if (ui.pop === 'stats') renderPop();
 }
 function renderUI() {
-  const cutL = { up: 'Walls up', cut: 'Cutaway', down: 'Walls down' }[S.cut];
-  $('tools').innerHTML = TOOLS.map(([id, n], i) => btn('t-' + id, n, S.tool === id, `<kbd>${KEYS[i]}</kbd>`)).join('');
-  $('acts').innerHTML = `<button id="undo" ${world.undoStack.length ? '' : 'disabled'}>Undo</button><button id="redo" ${world.redoStack.length ? '' : 'disabled'}>Redo</button>` +
-    `<button id="rot" aria-label="Rotate">⟳ <kbd>Q/E</kbd></button>` + btn('copyBtn', 'Copy part', sampling, '<kbd>T</kbd>') +
-    `<span class="sep"></span>` + btn('fpBtn', 'First person', S.fp, '<kbd>F</kbd>') + btn('pawnBtn', 'Pawn build', S.pawn, '<kbd>P</kbd>') + (S.pawn || pawn.busy ? btn('pawnSpd', `Speed ${S.pawnSpeed}×`, false) + `<button id="pawnStop" ${pawn.busy ? '' : 'disabled'}>Clear jobs</button>` : '') +
-    `<span class="sep"></span>` + btn('cut', cutL, S.cut !== 'up', '') + btn('integ', 'Integrity', view.integrity) + btn('powBtn', 'Power', elec.overlay, '<kbd>U</kbd>') + btn('lightBtn', 'Light', S.light) + btn('vineBtn', 'Vines', S.vines.on, '<kbd>V</kbd>');
-  let ctx = '';
-  if (S.tool === 'wall' || S.tool === 'room') ctx = [2, 4, 6, 8].map(h => btn('h-' + h, `${h * CELL} m tall`, S.h === h)).join('') + '<span class="sep"></span>' + btn('th-1', `Edge walls ${world.thin} m`, S.thin) + btn('th-0', `Block walls ${CELL} m`, !S.thin);
-  else if (['block', 'carve', 'replace', 'paint'].includes(S.tool)) ctx = STAMPS.map((id, i) => (world.stamps[id].group !== world.stamps[STAMPS[i - 1]]?.group && i ? '<span class="sep"></span><span class="lbl">Parkour</span>' : '') + btn('s-' + id, world.stamps[id].name, S.stamp === id)).join('');
-  if (S.tool === 'paint') ctx += '<span class="sep"></span>' + PAINT.map((c, i) => `<button id="pc-${i}" aria-pressed="${S.paint === c}" aria-label="Paint ${c}"><span class="sw" style="background:${c}"></span></button>`).join('') + btn('pc-x', 'Clear paint', S.paint === null);
-  if (S.tool === 'decor') ctx = DECOR.map(id => btn('d-' + id, world.decorDefs[id].name, S.decor === id)).join('');
-  if (S.tool === 'piece') ctx = PIECES.map((id, i) => (i && world.pieceDefs[id].group !== world.pieceDefs[PIECES[i - 1]].group ? '<span class="sep"></span><span class="lbl">Parkour</span>' : '') + btn('pc_' + id, world.pieceDefs[id].name, S.piece === id)).join('') + '<span class="sep"></span>' +
-    SNAPS.map(([id, n]) => btn('sn-' + id, n, S.snap === id, id === 'auto' ? '<kbd>Tab</kbd>' : '')).join('') +
-    (S.snap === 'point' ? btn('cr-p', '◀', false, '<kbd>Z</kbd>') + `<span class="lbl">Corner ${S.corner % world.pieceDefs[S.piece].snaps.length + 1}/${world.pieceDefs[S.piece].snaps.length}</span>` + btn('cr-n', '▶', false, '<kbd>X</kbd>') : '');
-  if (S.tool === 'interior') ctx = Object.entries(THEMES).map(([id, t]) => btn('gt-' + id, t.name, S.gen.theme === id)).join('') + '<span class="sep"></span>' +
-    GEN_SIZES.map(([w, d], i) => btn('gs-' + i, `${w * CELL}×${d * CELL} m`, S.gen.size[0] === w)).join('') + '<span class="sep"></span>' +
-    [1, 2].map(n => btn('gf-' + n, n === 1 ? '1 floor' : '2 floors', S.gen.floors === n)).join('') + '<span class="sep"></span>' +
-    `<label class="lbl" for="gseed">Seed</label><input id="gseed" inputmode="numeric" value="${S.gen.seed}" aria-label="Seed">` + btn('gnew', 'New seed') +
-    '<span class="sep"></span>' + btn('gmk', 'Markers', S.gen.markers) + btn('gclr', 'Clear markers');
-  if (S.tool === 'terrain') ctx = TERR.map(([id, n]) => btn('to-' + id, n, S.terr.op === id)).join('') + '<span class="sep"></span>' +
-    (S.terr.op === 'paint' ? LAYERS.map((l, i) => btn('tl-' + i, l.name, S.terr.layer === i, `<span class="sw" style="background:${l.color}"></span>`)).join('') + '<span class="sep"></span>' : '') +
-    [1.5, 3, 5, 8].map(r => btn('ts-' + r, `${r} m brush`, S.terr.size === r)).join('') + [[0.25, 'Gentle'], [0.5, 'Medium'], [1, 'Strong']].map(([v, n]) => btn('tk-' + v, n, S.terr.strength === v)).join('');
-  if (S.tool === 'electric') ctx = EL_MODES.map(([id, n]) => btn('em-' + id, n, S.el.mode === id)).join('') + '<span class="sep"></span>' +
-    (S.el.mode === 'device' ? DEVICES.map(id => btn('ed-' + id, world.decorDefs[id].name, S.el.dev === id)).join('') + '<span class="sep"></span>' : '') +
-    btn('emains', grid.mains ? 'Mains up' : 'Mains down', grid.mains);
-  $('ctx').innerHTML = ctx;
-  $('mats').innerHTML = ['wall', 'room', 'block', 'replace', 'piece'].includes(S.tool) ? MATS.map(id => btn('m-' + id, world.mats[id].name, S.mat === id, `<span class="sw" style="background:${world.mats[id].color}"></span>`)).join('') : '';
-  TOOLS.forEach(([id]) => $('t-' + id).onclick = () => setTool(id));
-  $('copyBtn').onclick = () => setSampling(!sampling);
-  $('rot').onclick = () => rotate(1); $('undo').onclick = undo; $('redo').onclick = redo;
-  $('cut').onclick = cycleCut; $('integ').onclick = () => { view.setIntegrity(!view.integrity); renderUI(); };
-  $('powBtn').onclick = togglePower;
-  if ($('th-1')) { $('th-1').onclick = () => { S.thin = true; renderUI(); }; $('th-0').onclick = () => { S.thin = false; renderUI(); }; }
-  $('lightBtn').onclick = () => { S.light = !S.light; renderLight(); renderUI(); };
-  $('vineBtn').onclick = toggleVines;
-  $('pawnBtn').onclick = togglePawn; $('fpBtn').onclick = toggleFP;
-  if ($('pawnSpd')) $('pawnSpd').onclick = () => { S.pawnSpeed = { 1: 3, 3: 10, 10: 1 }[S.pawnSpeed]; pawn.timeScale = S.pawnSpeed; renderUI(); };
-  if ($('pawnStop')) $('pawnStop').onclick = () => { pawn.cancel(); toast('Jobs cleared'); renderUI(); };
-  PIECES.forEach(id => { const b = $('pc_' + id); if (b) b.onclick = () => { S.piece = id; S.corner = 0; renderUI(); }; });
-  Object.keys(THEMES).forEach(id => { const b = $('gt-' + id); if (b) b.onclick = () => { S.gen.theme = id; renderUI(); }; });
-  GEN_SIZES.forEach((sz, i) => { const b = $('gs-' + i); if (b) b.onclick = () => { S.gen.size = sz; lastKey = ''; renderUI(); }; });
-  [1, 2].forEach(n => { const b = $('gf-' + n); if (b) b.onclick = () => { S.gen.floors = n; lastKey = ''; renderUI(); }; });
-  if ($('gseed')) {
-    $('gseed').onchange = e => { S.gen.seed = (parseInt(e.target.value, 10) >>> 0) || 1; };
-    $('gnew').onclick = () => { S.gen.seed = (Math.random() * 1e6) | 0; renderUI(); };
-    $('gmk').onclick = () => { S.gen.markers = !S.gen.markers; view.setMarkers(world.markers, S.gen.markers); renderUI(); };
-    $('gclr').onclick = () => { world.markers = []; view.setMarkers([], S.gen.markers); toast('Markers cleared'); };
-  }
-  SNAPS.forEach(([id]) => { const b = $('sn-' + id); if (b) b.onclick = () => { S.snap = id; lastKey = ''; renderUI(); }; });
-  if ($('cr-p')) { $('cr-p').onclick = () => cycleCorner(-1); $('cr-n').onclick = () => cycleCorner(1); }
-  TERR.forEach(([id]) => { const b = $('to-' + id); if (b) b.onclick = () => { S.terr.op = id; renderUI(); }; });
-  LAYERS.forEach((l, i) => { const b = $('tl-' + i); if (b) b.onclick = () => { S.terr.layer = i; renderUI(); }; });
-  [1.5, 3, 5, 8].forEach(r => { const b = $('ts-' + r); if (b) b.onclick = () => { S.terr.size = r; renderUI(); }; });
-  [0.25, 0.5, 1].forEach(v => { const b = $('tk-' + v); if (b) b.onclick = () => { S.terr.strength = v; renderUI(); }; });
-  [2, 4, 6, 8].forEach(h => { const b = $('h-' + h); if (b) b.onclick = () => { S.h = h; renderUI(); }; });
-  STAMPS.forEach(id => { const b = $('s-' + id); if (b) b.onclick = () => { S.stamp = id; renderUI(); }; });
-  DECOR.forEach(id => { const b = $('d-' + id); if (b) b.onclick = () => { S.decor = id; renderUI(); }; });
-  MATS.forEach(id => { const b = $('m-' + id); if (b) b.onclick = () => { S.mat = id; renderUI(); }; });
-  PAINT.forEach((c, i) => { const b = $('pc-' + i); if (b) b.onclick = () => { S.paint = c; renderUI(); }; });
-  if ($('pc-x')) $('pc-x').onclick = () => { S.paint = null; renderUI(); };
-  EL_MODES.forEach(([id]) => { const b = $('em-' + id); if (b) b.onclick = () => setElMode(id); });
-  DEVICES.forEach(id => { const b = $('ed-' + id); if (b) b.onclick = () => { S.el.dev = id; renderUI(); }; });
-  if ($('emains')) $('emains').onclick = () => { grid.setMains(!grid.mains); toast(grid.mains ? 'Mains power restored' : 'Mains power cut'); renderUI(); };
-  renderStats(); lastKey = ''; layout();
+  const press = (id, on) => $(id).setAttribute('aria-pressed', !!on);
+  $('undo').disabled = !world.undoStack.length; $('redo').disabled = !world.redoStack.length;
+  press('copyBtn', sampling); press('fpBtn', S.fp); press('pawnBtn', S.pawn); press('cut', S.cut !== 'up');
+  $('cut').innerHTML = icon({ up: 'wallsup', cut: 'wallscut', down: 'wallsdown' }[S.cut]);
+  $('cut').title = `${{ up: 'Walls up', cut: 'Cutaway', down: 'Walls down' }[S.cut]} (K)`; $('cut').setAttribute('aria-label', $('cut').title);
+  $('pawnSpd').hidden = $('pawnStop').hidden = !(S.pawn || pawn.busy); $('pawnSpd').textContent = `${S.pawnSpeed}×`; $('pawnStop').disabled = !pawn.busy;
+  const tabs = TABS[ui.cat] || [];
+  $('cats').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', !ui.q && b.dataset.c === ui.cat));
+  $('tabs').innerHTML = tabs.map(t => `<button data-t="${t}" aria-pressed="${!ui.q && t === ui.tab}">${t}</button>`).join('');
+  $('catalog').classList.toggle('folded', ui.fold);
+  $('fold').setAttribute('aria-expanded', !ui.fold); $('fold').title = ui.fold ? 'Open the catalog' : 'Fold the catalog away'; $('fold').setAttribute('aria-label', $('fold').title);
+  renderTiles();
+  $('opts').innerHTML = optionsHtml();
+  renderPop(); renderStats(); lastKey = ''; layout();
 }
-/** Keeps the side panels between the stats card and the dock, and fades the toolbar rows that scroll. */
+/** Keeps the side panels between the top bar and the catalog, and fades the edges that scroll. */
 function layout() {
   const st = document.documentElement.style;
   st.setProperty('--top-h', Math.ceil(document.querySelector('.top').getBoundingClientRect().bottom) + 'px');
   st.setProperty('--dock-h', Math.ceil(document.querySelector('.dock').getBoundingClientRect().height) + 'px');
-  document.querySelectorAll('.dock .row').forEach(fadeRow);
+  document.querySelectorAll('.dock .scr').forEach(fadeEdges);
 }
-function fadeRow(el) {
+function fadeEdges(el) {
   el.classList.toggle('more-l', el.scrollLeft > 2);
   el.classList.toggle('more-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  el.classList.toggle('more-b', el.scrollTop + el.clientHeight < el.scrollHeight - 2);
 }
-document.querySelectorAll('.dock .row').forEach(el => el.addEventListener('scroll', () => fadeRow(el), { passive: true }));
+document.querySelectorAll('.dock .scr').forEach(el => el.addEventListener('scroll', () => fadeEdges(el), { passive: true }));
 { const ro = new ResizeObserver(layout); ro.observe(document.querySelector('.top')); ro.observe(document.querySelector('.dock')); }
 // ---------- first person ----------
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -181,7 +257,7 @@ function toggleFP() {
     try { document.exitPointerLock?.(); } catch {}
     cam.t.set(player.pos.x, player.pos.y + 1.2, player.pos.z); cam.yaw = fp.yaw; S.cut = fp.cutWas || 'up'; camera.near = 0.1; camera.updateProjectionMatrix();
   }
-  $('xhair').hidden = !S.fp; $('fptouch').hidden = !(S.fp && isTouch); held.visible = S.fp; lastKey = '';
+  $('xhair').hidden = !S.fp; $('fptouch').hidden = !(S.fp && isTouch); held.visible = S.fp; ui.fold = S.fp; lastKey = '';
   renderUI();
 }
 const locked = () => document.pointerLockElement === canvas;
@@ -190,12 +266,12 @@ const centre = () => [innerWidth / 2, innerHeight / 2];
 document.addEventListener('pointerlockerror', () => { fp.lockFailed = true; toast('Mouse capture is blocked here: hold right-drag to look', true); });
 function togglePawn() { S.pawn = !S.pawn; toast(S.pawn ? 'Pawn build on: the worker builds what you place' : 'Pawn build off: placing is instant'); renderUI(); }
 const HINT = { electric: 'Drag along a floor, wall or ceiling to run wire · R uses a device · U shows power', piece: 'Click to place a Valheim piece. Tab cycles snap mode; Z / X picks the ghost corner (Shift = free)', terrain: 'Drag on the ground to sculpt; Shift lowers while raising', wall: 'Drag between grid points to draw a wall', room: 'Drag a rectangle to build a floored room', block: 'Click a face to stamp blocks', carve: 'Click blocks to carve them out, or a decoration to remove it', replace: 'Click blocks to swap their material', paint: 'Click to paint, Shift-click to paint a whole surface', decor: 'Click a floor, wall, ceiling or tabletop', strike: 'Click a block to damage it', repair: 'Click a damaged block to repair it', interior: 'Click open ground to generate a building with rooms, doors, furniture and game markers' };
-function setTool(t) { sampling = false; S.tool = t; drag = null; elec.ghostWires(null); view.footprintAt(null); view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.brushAt(null); renderUI(); status(HINT[t]); }
+function setTool(t) { sampling = false; S.tool = t; drag = null; elec.ghostWires(null); view.footprintAt(null); view.ghostCells(null); view.ghostDecorAt(null); view.ghostPieceAt(null); view.brushAt(null); ui.q = $('q').value = ''; showActive(); renderUI(); status(HINT[t]); }
 const cycleSnap = () => { S.snap = SNAPS[(SNAPS.findIndex(x => x[0] === S.snap) + 1) % SNAPS.length][0]; lastKey = ''; renderUI(); toast(SNAPS.find(x => x[0] === S.snap)[1]); };
 const cycleCorner = d => { const n = world.pieceDefs[S.piece].snaps.length; S.corner = (S.corner + d + n) % n; if (S.snap !== 'point') S.snap = 'point'; lastKey = ''; renderUI(); };
 const rotate = d => { if (S.tool === 'piece') S.yaw = (S.yaw + d * Math.PI / 8 + Math.PI * 2) % (Math.PI * 2); else S.r = (S.r + d + 4) % 4; lastKey = ''; };
 const EL_HINT = { wire: HINT.electric, wired: 'Click a wall or block to run cable inside it · Shift = whole wall · Ctrl = strip', device: 'Click a floor, wall or ceiling to place the device', use: 'Click a switch, breaker, button, generator or light to use it' };
-function setElMode(m) { S.el.mode = m; drag = null; elec.ghostWires(null); renderUI(); status(EL_HINT[m]); }
+function setElMode(m) { S.el.mode = m; drag = null; elec.ghostWires(null); showActive(); renderUI(); status(EL_HINT[m]); }
 function togglePower() { elec.setOverlay(!elec.overlay); if (elec.overlay && view.integrity) view.setIntegrity(false); toast(elec.overlay ? 'Power view: cyan live · amber brownout · red dead · grey idle or off' : 'Power view off'); renderUI(); }
 const netText = n => (n ? ` · network ${Math.round(n.supply)}/${Math.round(n.demand)} W ${n.status}` : '');
 function deviceInfo(id) { const d = world.decor.get(id); return `${world.decorDefs[d.type].name} · ${grid.describe(id)}${netText(grid.netOf(id))}`; }
@@ -811,7 +887,8 @@ addEventListener('keydown', e => {
   if (mods.ctrl) return;
   keys.add(k);
   if (k === 'q') rotate(1); if (k === 'e') rotate(-1);
-  if (k === 'i') { view.setIntegrity(!view.integrity); if (view.integrity && elec.overlay) elec.setOverlay(false); renderUI(); }
+  if (k === 'i') toggleIntegrity();
+  if (k === '/') { e.preventDefault(); $('q').focus(); $('q').select(); }
   if (k === 'u') togglePower();
   if (k === 'r') { const h = lastPrev?.h; if (h?.decorId != null && grid.def(h.decorId)) useDevice(h.decorId); }
   if (k === 'k') cycleCut();
@@ -819,7 +896,7 @@ addEventListener('keydown', e => {
   if (k === 'g') { S.mat = MATS[(MATS.indexOf(S.mat) + 1) % MATS.length]; renderUI(); }
   if (k === 't') setSampling(!sampling);
   if (k === 'delete' && !EX.pick && (S.fp || mouse)) { removeAt(S.fp ? pick(...centre()) : pick(mouse.x, mouse.y)); renderUI(); }
-  if (k === 'escape') { if (sampling) setSampling(false); drag = null; touchDrag = false; view.ghostCells(null); }
+  if (k === 'escape') { if (ui.pop) { ui.pop = null; renderPop(); } if (sampling) setSampling(false); drag = null; touchDrag = false; view.ghostCells(null); }
   if (k === 'p') togglePawn();
   if (k === 'tab' && S.tool === 'piece') { e.preventDefault(); cycleSnap(); }
   if (S.tool === 'piece' && (k === 'z' || k === 'x')) cycleCorner(k === 'z' ? -1 : 1);
@@ -873,9 +950,9 @@ function start(data) {
   S.gen ||= { theme: 'tenement', size: [16, 12], floors: 1, seed: 1, markers: true }; view.setMarkers(world.markers, S.gen.markers);
   placeTrees(); pawn.timeScale = S.pawnSpeed;
   if (data?.light) rig.set(data.light);
-  renderUI(); renderLight(); resize(); updateCam(); status(HINT[S.tool]);
+  showActive(); renderUI(); renderLight(); resize(); updateCam(); status(HINT[S.tool]);
   requestAnimationFrame(frame);
-  window.__grid = { grid, elec, togglePower, setElMode, useDevice, rig, renderLight, world, generateAt, genSite, view, pawn, pawnView, S, cam, togglePawn, buildCells, toggleFP, player, fp, keys, preview, commit, startDrag, moveDrag, endDrag, setTool, camera, sampleAt, pick };
+  window.__grid = { grid, elec, togglePower, setElMode, useDevice, rig, renderLight, world, generateAt, genSite, view, pawn, pawnView, S, cam, togglePawn, buildCells, toggleFP, player, fp, keys, preview, commit, startDrag, moveDrag, endDrag, setTool, camera, sampleAt, pick, ui, ITEMS, pickItem };
 }
 window.claude?.hot?.snapshot?.(() => ({ world: world.serialize(), light: { ...rig.o }, S: { ...S }, cam: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, t: cam.t.toArray() } }));
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
