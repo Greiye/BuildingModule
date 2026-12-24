@@ -53,23 +53,23 @@ function PARKOUR_STAMPS() {
 
 // rule: floor | wall | ceiling | surface. fp = footprint in cells [w, d]. h, surface in metres.
 export const DECOR = {
-  table:      { name: 'Table',       rule: 'floor',   fp: [2, 2], h: 0.78, surface: 0.78, price: 40 },
-  chair:      { name: 'Chair',       rule: 'floor',   fp: [1, 1], h: 0.95, price: 20 },
-  bed:        { name: 'Bed',         rule: 'floor',   fp: [2, 4], h: 0.6,  price: 90 },
+  table:      { name: 'Table',       rule: 'floor',   fp: [2, 2], h: 0.78, surface: 0.78, price: 40, comfort: 1, use: 'eat' },
+  chair:      { name: 'Chair',       rule: 'floor',   fp: [1, 1], h: 0.95, price: 20, comfort: 1, use: 'sit' },
+  bed:        { name: 'Bed',         rule: 'floor',   fp: [2, 4], h: 0.6,  price: 90, comfort: 3, use: 'sleep' },
   chest:      { name: 'Chest',       rule: 'floor',   fp: [2, 1], h: 0.5,  surface: 0.5, price: 35 },
   barrel:     { name: 'Barrel',      rule: 'floor',   fp: [1, 1], h: 0.9,  surface: 0.9, price: 15 },
-  bookshelf:  { name: 'Bookshelf',   rule: 'floor',   fp: [2, 1], h: 1.9,  price: 60 },
-  rug:        { name: 'Rug',         rule: 'floor',   fp: [4, 3], h: 0.02, flat: true, price: 30 },
-  hearth:     { name: 'Hearth',      rule: 'floor',   fp: [2, 2], h: 1.0,  price: 80, glow: '#ff8a2a' },
+  bookshelf:  { name: 'Bookshelf',   rule: 'floor',   fp: [2, 1], h: 1.9,  price: 60, comfort: 1, use: 'read' },
+  rug:        { name: 'Rug',         rule: 'floor',   fp: [4, 3], h: 0.02, flat: true, price: 30, comfort: 1, use: 'sit' },
+  hearth:     { name: 'Hearth',      rule: 'floor',   fp: [2, 2], h: 1.0,  price: 80, glow: '#ff8a2a', comfort: 2, use: 'warm' },
   workbench:  { name: 'Workbench',   rule: 'floor',   fp: [3, 2], h: 0.9,  surface: 0.9, price: 50 },
   fern:       { name: 'Potted fern', rule: 'floor',   fp: [1, 1], h: 0.9,  price: 15 },
   torch:      { name: 'Torch',       rule: 'wall',    h: 0.5, price: 5, glow: '#ffb35c' },
-  banner:     { name: 'Banner',      rule: 'wall',    h: 1.4, price: 25 },
-  painting:   { name: 'Painting',    rule: 'wall',    h: 0.6, price: 45 },
+  banner:     { name: 'Banner',      rule: 'wall',    h: 1.4, price: 25, comfort: 1, use: 'admire' },
+  painting:   { name: 'Painting',    rule: 'wall',    h: 0.6, price: 45, comfort: 1, use: 'admire' },
   wallshelf:  { name: 'Wall shelf',  rule: 'wall',    h: 0.1, surface: 0.04, price: 20 },
   lantern:    { name: 'Lantern',     rule: 'ceiling', h: 0.55, price: 20, glow: '#ffd27a' },
   chandelier: { name: 'Chandelier',  rule: 'ceiling', h: 0.7,  price: 70, glow: '#ffd27a' },
-  candle:     { name: 'Candle',      rule: 'surface', r: 0.05, h: 0.2,  price: 3, glow: '#ffcf6b' },
+  candle:     { name: 'Candle',      rule: 'surface', r: 0.05, h: 0.2,  price: 3, glow: '#ffcf6b', comfort: 1, use: 'warm' },
   mug:        { name: 'Mug',         rule: 'surface', r: 0.06, h: 0.12, price: 2 },
   books:      { name: 'Books',       rule: 'surface', r: 0.13, h: 0.15, price: 6 },
   pot:        { name: 'Small plant', rule: 'surface', r: 0.1,  h: 0.3,  price: 5 },
@@ -174,3 +174,8 @@ function PARKOUR_PIECES() {
 
 
 export function pieceCost(def, mat) { return Math.ceil(def.cost * 2 * mat.price); }
+
+// Resource costs: structure exists, every cost is ZERO for now (Michael, 2026-12-24).
+// Fill in per-def `resources: { wood: n, stone: n, ... }` later; totals/UI already read it.
+export const RESOURCE_TYPES = ['wood', 'stone', 'iron', 'thatch'];
+export const resourceCost = def => Object.fromEntries(RESOURCE_TYPES.map(r => [r, def?.resources?.[r] || 0]));

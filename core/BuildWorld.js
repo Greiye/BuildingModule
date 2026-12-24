@@ -422,6 +422,12 @@ export class BuildWorld {
         if (k < 0) push(V((b[0] + b[3]) / 2, b[4], (b[2] + b[5]) / 2));   // top-centre of an edge wall
       }
     }
+    for (const d of this.decor.values()) {   // decor footprint corners are snap points too
+      const def = this.decorDefs[d.type]; if (!def?.fp) continue;
+      const [w, dd] = d.r & 1 ? [def.fp[1], def.fp[0]] : def.fp;
+      for (const X of [d.pos.x - w * CELL / 2, d.pos.x + w * CELL / 2])
+        for (const Z of [d.pos.z - dd * CELL / 2, d.pos.z + dd * CELL / 2]) push(V(X, d.pos.y, Z));
+    }
     return out.sort((a, b) => dist(a, p) - dist(b, p));
   }
   /**
@@ -490,7 +496,18 @@ export class BuildWorld {
       const onTop = hit.ground || hit.piece;
       const y0 = onTop ? Math.floor((hit.point.y + 0.01) / CELL) : hy + 1, [w, d] = r & 1 ? [def.fp[1], def.fp[0]] : def.fp;
       const cx = onTop ? Math.floor(hit.point.x / CELL) : hx, cz = onTop ? Math.floor(hit.point.z / CELL) : hz;
-      const x0 = cx - Math.floor(w / 2), z0 = cz - Math.floor(d / 2), host = [], occ = [];
+      let x0 = cx - Math.floor(w / 2), z0 = cz - Math.floor(d / 2);
+      const host = [], occ = [];
+      // Snap: align a footprint corner to the nearest world snap point (piece/cell/decor
+      // corners) when one is within reach — Valheim feel for furniture, not just pieces.
+      let snappedTo = null;
+      if (hit.point) {
+        const pts = this.snapPointsNear({ x: hit.point.x, y: hit.point.y, z: hit.point.z }, 0.3);
+        outer: for (const t of pts) for (const [ox, oz] of [[0, 0], [w, 0], [0, d], [w, d]]) {
+          const nx = Math.round(t.x / CELL) - ox, nz = Math.round(t.z / CELL) - oz;
+          if (Math.abs(nx - x0) <= 1 && Math.abs(nz - z0) <= 1 && (nx !== x0 || nz !== z0)) { x0 = nx; z0 = nz; snappedTo = t; break outer; }
+        }
+      }
       const layers = def.flat ? 0 : Math.ceil(def.h / CELL - 1e-6);
       for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) {
         if (!onTop) { const hk = K(x0 + i, y0 - 1, z0 + j); if (!this.cells.has(hk)) return bad('Needs solid floor under the whole footprint'); host.push(hk); }
@@ -504,7 +521,7 @@ export class BuildWorld {
       const py = onTop ? hit.point.y : y0 * CELL;
       const pos = { x: (x0 + w / 2) * CELL, y: py, z: (z0 + d / 2) * CELL };
       const bounds = def.surface != null ? { minx: x0 * CELL + 0.04, maxx: (x0 + w) * CELL - 0.04, minz: z0 * CELL + 0.04, maxz: (z0 + d) * CELL - 0.04, top: pos.y + def.surface } : null;
-      return { valid: true, type, r, pos, yaw: r * Math.PI / 2, occ, host: { cells: host }, bounds, cost: def.price };
+      return { valid: true, type, r, pos, yaw: r * Math.PI / 2, occ, host: { cells: host }, bounds, cost: def.price, snappedTo };
     }
     if (def.rule === 'wall' && hit.edge) {
       const [ex, ey, ez, a] = hit.edge, front = a === 0 ? [ex, ey, nz > 0 ? ez : ez - 1] : [nx > 0 ? ex : ex - 1, ey, ez];
@@ -730,7 +747,7 @@ export class BuildWorld {
     for (const d of this.decor.values()) { const def = this.decorDefs[d.type]; cost += def.price; if (def.tris) { propTris += def.tris; propCount++; } }
     let wired = 0; for (const [, c] of this.nodes()) if (c.e) wired++;
     cost += (this.wires.size + wired) * WIRE_PRICE;
-    return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost, propTris, propCount };
+    return { cells: this.cells.size, walls: this.walls.size, pieces: this.pieces.size, decor: this.decor.size, wires: this.wires.size, wired, byMat, cost, propTris, propCount, resources: { wood: 0, stone: 0, iron: 0, thatch: 0 }, comfortItems: [...this.decor.values()].filter(d => this.decorDefs[d.type]?.comfort).length };
   }
 
   // ================= persistence =================

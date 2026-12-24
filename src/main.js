@@ -1,6 +1,7 @@
 /* Sandbox entry. Bundled to dist/app.js (npm run build) so index.html also works when opened as a file. */
 import { BuildWorld, CELL, K, keyOf, unK, supportColor, LAYERS, DECOR as BASE_DECOR } from '../core/BuildWorld.js';
 import { roofOverCells, ROOF_PITCHES } from '../core/roof.js';
+import { comfortItems, useComfort, COMFORT_VERBS } from '../core/comfort.js';
 import { withDungeonProps } from '../core/props.js';
 import { PawnBuilder } from '../core/PawnBuilder.js';
 import { PlayerController } from '../core/PlayerController.js';
@@ -187,10 +188,10 @@ const SHORTCUTS = [['1 to 9, 0, −, =, L', 'tools'], ['/', 'search the catalog'
 const row = (a, name, on, key = '') => `<button data-m="${a}"${on == null ? '' : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
 const POPS = {
   view: () => row('integ', 'Integrity', view.integrity, 'I') + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : '') + row('power', 'Power', elec.overlay, 'U') + row('vines', 'Vines', S.vines.on, 'V') + row('light', 'Lighting panel', S.light),
-  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofClear', 'Remove roofs') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
+  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
   stats: () => {
     const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-    return `<b>World totals</b><dl>${dl('Blocks', s.cells) + dl('Walls', s.walls) + dl('Pieces', s.pieces) + dl('Decor', s.decor) + dl('Power supply', `${Math.round(pw.s).toLocaleString()} W`) + dl('Power demand', `${Math.round(pw.d).toLocaleString()} W`) + dl('Wire', `${(s.wires + s.wired) * CELL} m`)}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join('')}</dl>`;
+    return `<b>World totals</b><dl>${dl('Blocks', s.cells) + dl('Walls', s.walls) + dl('Pieces', s.pieces) + dl('Decor', s.decor) + dl('Power supply', `${Math.round(pw.s).toLocaleString()} W`) + dl('Power demand', `${Math.round(pw.d).toLocaleString()} W`) + dl('Wire', `${(s.wires + s.wired) * CELL} m`) + dl('Comfort items (use-based)', s.comfortItems) + dl('Resources', 'wood 0 · stone 0 · iron 0 · thatch 0')}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join('')}</dl>`;
   },
   keys: () => `<b>Shortcuts</b><dl class="keys">${SHORTCUTS.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`,
 };
@@ -201,13 +202,30 @@ const MENU = {
   roofGable: () => addRoof('gable'), roofHip: () => addRoof('hip'),
   roofPitch: () => { const i = ROOF_PITCHES.indexOf(S.roofPitch || 45); S.roofPitch = ROOF_PITCHES[(i + 1) % ROOF_PITCHES.length]; toast(`Roof pitch ${S.roofPitch}°`); },
   roofClear: () => { world.roofs = []; view.dirty = true; ui.pop = null; toast('Roofs removed'); },
+  comfort: () => { ui.pop = null; useNearestComfort(); },
 };
 function addRoof(kind) {
-  const cells = [...world.cells.keys()].map(unK);
+  // Roof the largest connected structure only (not the whole world incl. parkour beams),
+  // and ignore existing thatch roof cells so the prism sits on the wall top.
+  const seen = new Set(); let best = [];
+  for (const k of world.cells.keys()) {
+    if (seen.has(k)) continue;
+    const comp = connectedStructure(world, k);
+    for (const c of comp) seen.add(c);
+    if (comp.size > best.length) best = [...comp];
+  }
+  const cells = best.filter(k => k >= 0 && world.cells.get(k)?.m !== 'thatch').map(unK);
   const roof = roofOverCells(cells, CELL, { kind, pitch: S.roofPitch || 45 });
   if (!roof) { toast('Build some walls first'); return; }
   world.roofs = [roof]; view.dirty = true; ui.pop = null;
   toast(`${kind} roof ${roof.pitch}° — smooth prism, one mesh`);
+}
+function useNearestComfort() {
+  const items = comfortItems(world);
+  if (!items.length) return toast('No comfort items placed — chair, bed, hearth…');
+  items.sort((a, b) => Math.hypot(a.pos.x - cam.t.x, a.pos.z - cam.t.z) - Math.hypot(b.pos.x - cam.t.x, b.pos.z - cam.t.z));
+  const it = items[0], buff = useComfort(world.decorDefs[it.type], 20);
+  toast(`${COMFORT_VERBS[buff.verb]}: ${it.name} · comfort ${buff.level} · rested ${buff.restedMinutes} min · stamina regen ×${buff.staminaRegenMul.toFixed(1)}`);
 }
 function toggleIntegrity() { view.setIntegrity(!view.integrity); if (view.integrity && elec.overlay) elec.setOverlay(false); renderUI(); }
 function renderPop() {
@@ -652,6 +670,7 @@ function preview(x, y) {
   if (tl === 'decor') {
     const pv = world.decorPreview(S.decor, h, S.r); P.pv = pv;
     if (!pv.pos && !pv.valid) { status(pv.reason, true); return lastPrev = P; }
+    if (pv?.pos) { pv.near = world.snapPointsNear(pv.pos, 1.2); pv.snapMode = 'auto'; pv.target = pv.snappedTo || null; }
     view.ghostDecorAt(pv, S.decor);
     status(pv.valid ? `${world.decorDefs[S.decor].name} · cost ${pv.cost}` : pv.reason, !pv.valid);
     return lastPrev = P;
