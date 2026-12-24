@@ -3,15 +3,25 @@
 // in metres; renderers build slope/end/ridge meshes per roof. Pitch is gameplay data too: 30 walkable,
 // 45 slide, 60 wall (Parkour reader keys movement rules off it).
 export const ROOF_PITCHES = [30, 45, 60];
+export const ROOF_COLORS = [['tile', '#9c5a44'], ['thatch', '#b39a5e'], ['slate', '#5d6a72'], ['wood', '#7a5a3e']];
 
 /** Triangle soup (positions, non-indexed) for a roof over rect x0..x1, z0..z1 at eave height y. */
 export function roofGeometry({ kind = 'gable', x0, z0, x1, z1, y, pitch = 45, overhang = 0.3 }) {
   const o = overhang, a = x0 - o, b = x1 + o, c = z0 - o, d = z1 + o;
   const w = b - a, dep = d - c, alongX = w >= dep;
   const rise = Math.tan(pitch * Math.PI / 180) * (alongX ? dep : w) / 2;
-  const ry = y + rise, slopes = [], ends = [], ridge = [];
+  const ry = y + rise, slopes = [], stripes = [], ends = [], ridge = [];
   const tri = (p, q, r) => slopes.push(...p, ...q, ...r);
-  const quad = (p, q, r, s) => { tri(p, q, r); tri(p, r, s); };
+  // Slope quad split into shingle bands along the slope; alternate bands go to
+  // `stripes` (rendered darker) — procedural stripes, no texture, +~20 tris.
+  const quad = (p, q, r, s) => {
+    const bands = 6, lerp = (u, v, t) => [u[0] + (v[0] - u[0]) * t, u[1] + (v[1] - u[1]) * t, u[2] + (v[2] - u[2]) * t];
+    for (let i = 0; i < bands; i++) {
+      const t0 = i / bands, t1 = (i + 1) / bands;
+      const a = lerp(p, s, t0), b = lerp(q, r, t0), c = lerp(q, r, t1), d = lerp(p, s, t1);
+      (i % 2 ? stripes : slopes).push(...a, ...b, ...c, ...a, ...c, ...d);
+    }
+  };
   const end = (p, q, r) => ends.push(...p, ...q, ...r);
   // ridge segment: gable runs full length; hip insets by half the short span
   const inset = kind === 'hip' ? (alongX ? dep : w) / 2 : 0;
@@ -35,12 +45,12 @@ export function roofGeometry({ kind = 'gable', x0, z0, x1, z1, y, pitch = 45, ov
   const rp = (r, sgn) => [r[0] + off[0] * sgn, r[1] + lift, r[2] + off[2] * sgn];
   const rquad = (p, q, r, s) => { ridge.push(...p, ...q, ...r, ...p, ...r, ...s); };
   rquad(rp(r0, -1), rp(r1, -1), rp(r1, 1), rp(r0, 1));
-  const positions = [...slopes, ...ends, ...ridge];
-  return { positions, slopes, ends, ridge, rise, tris: positions.length / 9 };
+  const positions = [...slopes, ...stripes, ...ends, ...ridge];
+  return { positions, slopes, stripes, ends, ridge, rise, tris: positions.length / 9 };
 }
 
 /** Roof over a cell footprint: bounds in cells -> roof record at wall-top height. */
-export function roofOverCells(cells, CELL, { kind = 'gable', pitch = 45, color = '#c9a75a' } = {}) {
+export function roofOverCells(cells, CELL, { kind = 'gable', pitch = 45, color = '#b39a5e' } = {}) {
   if (!cells.length) return null;
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9, top = -1e9;
   for (const [x, y, z] of cells) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); top = Math.max(top, y); }

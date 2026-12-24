@@ -286,3 +286,12 @@ Efficiency rule: no unique geometry per placement, no per-piece simulation ticks
 - **Tier upgrade** (`core/tiers.js`): Y or Menu → Upgrade structure tier upgrades the
   hovered structure one tier in place (thatch→wood→core→stone→marble→iron,
   plaster→brick→stone), same geometry, resource cost zero, undoable.
+
+## Fix-more pass
+
+Blueprint copy is the clicked connected structure only (showcase moved clear of the
+seed cantilever it used to touch); stamp centres the footprint on the click and exits
+stamp mode after placing (Esc cancels). Roofs get procedural shingle bands (alternate
+darker slope strips, no texture) and Menu → Roof colour cycles tile/thatch/slate/wood;
+walls-down also hides roofs. Toast sits above the dock, validate/stats panel labels
+no longer wrap into a narrow column, showcase porch posts are joined by a fence run.

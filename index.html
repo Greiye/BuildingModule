@@ -17,7 +17,7 @@ body{background:#a9c2c9;color:var(--ink);font:14px/1.4 Inter,system-ui,sans-seri
 a{color:var(--rune)}
 .legend{display:flex;gap:6px;align-items:center;font-size:12px}
 .legend i{width:46px;height:8px;border-radius:4px;background:linear-gradient(90deg,hsl(0 85% 48%),hsl(60 85% 48%),hsl(120 85% 48%))}.legend em{width:10px;height:10px;border-radius:50%;background:#3f86ff}
-#status{text-align:center;font-size:14px;padding:7px 14px;white-space:nowrap;max-width:calc(100vw - 32px);overflow:hidden;text-overflow:ellipsis}
+#status{text-align:center;font-size:14px;padding:7px 14px;white-space:normal;max-width:min(640px,calc(100vw - 32px))}
 #status.bad{color:var(--bad)}
 #pawnline{font-size:13px;color:var(--rune);padding:5px 12px}#pawnline[hidden]{display:none}
 button{font:inherit;color:var(--ink);background:rgba(236,229,211,.07);border:1px solid transparent;border-radius:8px;min-height:40px;padding:0 11px;cursor:pointer;flex:none;display:flex;gap:6px;align-items:center;}
@@ -26,7 +26,7 @@ button[aria-pressed=true]{border-color:var(--rune);box-shadow:inset 0 0 0 1px va
 button:disabled{opacity:.4;cursor:default}
 kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 .sw{width:13px;height:13px;border-radius:3px;display:inline-block;border:1px solid rgba(0,0,0,.45)}
-#toast{left:50%;top:38%;transform:translate(-50%,-50%);font:600 16px Inter,sans-serif;opacity:0;transition:opacity .25s;pointer-events:none}#toast.on{opacity:1}
+#toast{left:50%;bottom:calc(var(--dock-h) + 56px);transform:translateX(-50%);font:600 14px Inter,sans-serif;opacity:0;transition:opacity .25s;pointer-events:none;max-width:min(480px,calc(100vw - 32px));text-align:center}#toast.on{opacity:1}
 #light{right:var(--side-r);top:calc(var(--top-h) + 8px);width:290px;max-height:calc(100vh - var(--top-h) - var(--dock-h) - 16px);max-height:calc(100dvh - var(--top-h) - var(--dock-h) - 16px);overflow:auto;display:grid;gap:8px;font-size:13px;color:var(--dim)}
 #light[hidden]{display:none}
 #light .lh{display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--ink)}#light .lh button{min-height:32px}#light .lh span{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--rune);font-weight:600}
@@ -63,11 +63,11 @@ kbd{font:600 11px Inter,sans-serif;color:var(--dim);border:1px solid var(--line)
 .bar .sep{width:1px;height:24px;margin:0 4px;background:var(--line)}
 svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .cost{padding:0 10px;color:var(--dim);white-space:nowrap}.cost b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
-#pop{right:var(--side-r);top:calc(var(--top-h) + 8px);z-index:5;width:min(320px,calc(100vw - 16px));max-height:calc(100vh - var(--top-h) - 24px);max-height:calc(100dvh - var(--top-h) - 24px);overflow:auto;display:grid;gap:4px}
+#pop{right:var(--side-r);top:calc(var(--top-h) + 8px);z-index:5;width:min(380px,calc(100vw - 16px));max-height:calc(100vh - var(--top-h) - 24px);max-height:calc(100dvh - var(--top-h) - 24px);overflow:auto;display:grid;gap:4px}
 #pop.left{right:auto;left:var(--side-l)}#pop[hidden]{display:none}
 #pop button{width:100%;justify-content:space-between}#pop button:not([aria-pressed=true]):not(:hover){background:none}
 #pop hr{width:100%;border:0;border-top:1px solid var(--line);margin:4px 0}
-#pop dl{margin:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;font-size:13px;color:var(--dim)}#pop dt{overflow-wrap:anywhere}#pop dd{margin:0;color:var(--ink);font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}
+#pop dl{margin:0;display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,auto);gap:4px 12px;font-size:13px;color:var(--dim)}#pop dt{white-space:nowrap}#pop dd{margin:0;color:var(--ink);font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}
 #pop dl.keys{grid-template-columns:auto 1fr}#pop dl.keys dt{color:var(--ink);font-weight:600}#pop dl.keys dd{color:var(--dim)}
 #pop:has(dl.keys){width:340px;max-width:calc(100vw - 32px)}#pop .legend{padding:2px 12px 6px;color:var(--dim)}
 /* catalog */

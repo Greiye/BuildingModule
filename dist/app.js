@@ -1418,15 +1418,20 @@
 
   // core/roof.js
   var ROOF_PITCHES = [30, 45, 60];
+  var ROOF_COLORS = [["tile", "#9c5a44"], ["thatch", "#b39a5e"], ["slate", "#5d6a72"], ["wood", "#7a5a3e"]];
   function roofGeometry({ kind = "gable", x0, z0, x1, z1, y, pitch = 45, overhang = 0.3 }) {
     const o = overhang, a = x0 - o, b = x1 + o, c = z0 - o, d = z1 + o;
     const w = b - a, dep = d - c, alongX = w >= dep;
     const rise = Math.tan(pitch * Math.PI / 180) * (alongX ? dep : w) / 2;
-    const ry = y + rise, slopes = [], ends = [], ridge = [];
+    const ry = y + rise, slopes = [], stripes = [], ends = [], ridge = [];
     const tri = (p, q, r) => slopes.push(...p, ...q, ...r);
     const quad = (p, q, r, s) => {
-      tri(p, q, r);
-      tri(p, r, s);
+      const bands = 6, lerp = (u, v, t) => [u[0] + (v[0] - u[0]) * t, u[1] + (v[1] - u[1]) * t, u[2] + (v[2] - u[2]) * t];
+      for (let i = 0; i < bands; i++) {
+        const t0 = i / bands, t1 = (i + 1) / bands;
+        const a2 = lerp(p, s, t0), b2 = lerp(q, r, t0), c2 = lerp(q, r, t1), d2 = lerp(p, s, t1);
+        (i % 2 ? stripes : slopes).push(...a2, ...b2, ...c2, ...a2, ...c2, ...d2);
+      }
     };
     const end = (p, q, r) => ends.push(...p, ...q, ...r);
     const inset = kind === "hip" ? (alongX ? dep : w) / 2 : 0;
@@ -1461,8 +1466,8 @@
       ridge.push(...p, ...q, ...r, ...p, ...r, ...s);
     };
     rquad(rp(r0, -1), rp(r1, -1), rp(r1, 1), rp(r0, 1));
-    const positions = [...slopes, ...ends, ...ridge];
-    return { positions, slopes, ends, ridge, rise, tris: positions.length / 9 };
+    const positions = [...slopes, ...stripes, ...ends, ...ridge];
+    return { positions, slopes, stripes, ends, ridge, rise, tris: positions.length / 9 };
   }
 
   // core/comfort.js
@@ -3655,7 +3660,10 @@
           this._roofGroup.add(m);
         };
         if (!floorVisible(r.y + 0.01, this.floorLevel)) continue;
-        part(g.slopes, r.color || "#c9a75a");
+        if (this.cut.mode === "down") continue;
+        const base = new this.T.Color(r.color || "#b39a5e");
+        part(g.slopes, "#" + base.getHexString());
+        part(g.stripes, "#" + base.clone().multiplyScalar(0.78).getHexString());
         part(g.ends, r.wallColor || "#e4dccb");
         part(g.ridge, r.ridgeColor || "#6f4a2c");
       }
@@ -4541,7 +4549,7 @@
   }
 
   // demo/showcase.js
-  function buildShowcase(w, ox = 34, oz = 0) {
+  function buildShowcase(w, ox = 42, oz = 0) {
     const X1 = ox + 11, Z1 = oz + 9, H2 = 6;
     const room = w.roomEdges([ox, 0, oz], [X1, 0, Z1], H2);
     w.place(room.filter((c) => c.length === 3), "stone");
@@ -4557,7 +4565,7 @@
       y: (H2 + 1) * 0.5,
       pitch: 45,
       overhang: 0.3,
-      color: "#a85a3f"
+      color: "#9c5a44"
     }]);
     const floor2 = (type, x, z, rot = 0) => w.placeDecor(w.decorPreview(
       type,
@@ -4588,6 +4596,10 @@
     piece("pole", (ox + 2) * 0.5, 0, (Z1 + 3) * 0.5);
     piece("pole", (ox + 10) * 0.5, 0, (Z1 + 3) * 0.5);
     piece("beam", (ox + 6) * 0.5, 2, (Z1 + 3) * 0.5);
+    const fence = [];
+    for (let x = ox + 2; x <= ox + 10; x++) if (x !== ox + 6) fence.push([x, 0, Z1 + 3]);
+    for (let z = Z1 + 1; z <= Z1 + 3; z++) fence.push([ox + 2, 0, z], [ox + 10, 0, z]);
+    w.place(fence, "core");
     return { x: (ox + 6) * 0.5, z: (oz + 5) * 0.5 };
   }
 
@@ -5729,7 +5741,7 @@
         y: thatchY.length ? Math.min(...thatchY) : b.y1,
         pitch: S.roofPitch || 45,
         overhang: 0.3,
-        color: "#c9a75a"
+        color: ROOF_COLORS[S.roofColor || 0][1]
       };
       if (!roof) {
         toast("Build some walls first");
@@ -5764,8 +5776,12 @@
       toast(`Blueprint copied: ${BP.data.size[0]}\xD7${BP.data.size[1]} cells \xB7 Menu \u2192 Stamp blueprint`);
     }, blueprintStampAt = function(h) {
       if (!h?.point) return toast("Click ground to stamp", true);
-      const dx = Math.floor(h.point.x / CELL), dz = Math.floor(h.point.z / CELL);
+      const fp2 = blueprintFootprint(BP.data, 0, 0, BP.rot);
+      const dx = Math.floor(h.point.x / CELL) - Math.floor((fp2.x0 + fp2.x1) / 2);
+      const dz = Math.floor(h.point.z / CELL) - Math.floor((fp2.z0 + fp2.z1) / 2);
       const r = stampBlueprint(world, BP.data, { dx, dz, rot: BP.rot });
+      BP.stamp = false;
+      status("Blueprint stamped");
       view.dirty = true;
       view.decorDirty = true;
       renderUI();
@@ -7321,7 +7337,7 @@
     const row = (a, name, on, key = "") => `<button data-m="${a}"${on == null ? "" : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`;
     const POPS = {
       view: () => row("integ", "Integrity", view.integrity, "I") + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : "") + row("power", "Power", elec.overlay, "U") + row("vines", "Vines", S.vines.on, "V") + row("light", "Lighting panel", S.light),
-      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofClear", "Remove roofs") + row("comfort", "Use nearest comfort item") + row("showcase", "Generate showcase building") + row("validate", "Validate building") + "<hr>" + row("bpCopy", "Copy blueprint (click building)") + row("bpStamp", BP.data ? `Stamp blueprint: ${esc(BP.data.name)}` : "Stamp blueprint (copy one first)") + row("bpRotate", `Blueprint rotation ${BP.rot * 90}\xB0`) + row("bpDownload", "Download blueprint JSON") + row("bpImport", "Import blueprint JSON") + row("upgrade", "Upgrade structure tier (Y)") + row("floorUp", `Floor: ${S.floor == null ? "all" : S.floor + 1} (PgUp/PgDn)`) + row("snapCam", "Snap camera to building (B)") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
+      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofColor", `Roof colour: ${ROOF_COLORS[S.roofColor || 0][0]}`) + row("roofClear", "Remove roofs") + row("comfort", "Use nearest comfort item") + row("showcase", "Generate showcase building") + row("validate", "Validate building") + "<hr>" + row("bpCopy", "Copy blueprint (click building)") + row("bpStamp", BP.data ? `Stamp blueprint: ${esc(BP.data.name)}` : "Stamp blueprint (copy one first)") + row("bpRotate", `Blueprint rotation ${BP.rot * 90}\xB0`) + row("bpDownload", "Download blueprint JSON") + row("bpImport", "Import blueprint JSON") + row("upgrade", "Upgrade structure tier (Y)") + row("floorUp", `Floor: ${S.floor == null ? "all" : S.floor + 1} (PgUp/PgDn)`) + row("snapCam", "Snap camera to building (B)") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
       stats: () => {
         const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
         return `<b>World totals</b><dl>${dl("Blocks", s.cells) + dl("Walls", s.walls) + dl("Pieces", s.pieces) + dl("Decor", s.decor) + dl("Power supply", `${Math.round(pw.s).toLocaleString()} W`) + dl("Power demand", `${Math.round(pw.d).toLocaleString()} W`) + dl("Wire", `${(s.wires + s.wired) * CELL} m`) + dl("Comfort items (use-based)", s.comfortItems) + dl("Resource cost", "wood 0 \xB7 stone 0 \xB7 iron 0 \xB7 thatch 0") + dl("Stockpile", `wood ${s.stockpile.wood} \xB7 stone ${s.stockpile.stone} \xB7 iron ${s.stockpile.iron} \xB7 thatch ${s.stockpile.thatch}`)}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join("")}</dl>`;
@@ -7361,6 +7377,11 @@
         const i = ROOF_PITCHES.indexOf(S.roofPitch || 45);
         S.roofPitch = ROOF_PITCHES[(i + 1) % ROOF_PITCHES.length];
         toast(`Roof pitch ${S.roofPitch}\xB0`);
+      },
+      roofColor: () => {
+        S.roofColor = ((S.roofColor || 0) + 1) % ROOF_COLORS.length;
+        toast(`Roof colour ${ROOF_COLORS[S.roofColor][0]}`);
+        renderUI();
       },
       roofClear: () => {
         world.setRoofs([]);
@@ -7739,6 +7760,11 @@
     }, { passive: false });
     addEventListener("keydown", (e) => {
       if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+      if (e.key === "Escape" && (BP.stamp || BP.pick)) {
+        BP.stamp = BP.pick = false;
+        status("Blueprint cancelled");
+        return;
+      }
       if (e.key === "Escape" && EX.pick) {
         EX.pick = false;
         lastKey = "";

@@ -13,8 +13,8 @@ import { bakeFittings } from '../adapters/three/bakeFittings.js';
 test('roof geometry splits slopes, gable ends and ridge cap', () => {
   const g = roofGeometry({ kind: 'gable', x0: 0, z0: 0, x1: 8, z1: 6, y: 3, pitch: 45 });
   assert.ok(g.slopes.length > 0 && g.ends.length === 18 && g.ridge.length === 18);
-  assert.ok(g.tris <= 20, `tris ${g.tris}`);
-  assert.equal(g.positions.length, g.slopes.length + g.ends.length + g.ridge.length);
+  assert.ok(g.tris <= 40, `tris ${g.tris}`);
+  assert.equal(g.positions.length, g.slopes.length + g.stripes.length + g.ends.length + g.ridge.length);
   const hip = roofGeometry({ kind: 'hip', x0: 0, z0: 0, x1: 8, z1: 6, y: 3, pitch: 45 });
   assert.equal(hip.ends.length, 0);   // hip ends are slopes
 });
