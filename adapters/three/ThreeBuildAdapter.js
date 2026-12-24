@@ -415,14 +415,7 @@ export class ThreeBuildAdapter {
     const proxy = () => { box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, '#7a5232'); box(W * 0.9, 0.06, D * 0.9, 0, def.h + 0.03, 0, '#4b3220'); };
     if (this.propMode !== 'glb' || !this.T.GLTFLoader) { proxy(); return; }
     const holder = new this.T.Group(); g.add(holder);
-    const ph = box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, '#888');   // until the model lands
-    let load = this._models.get(def.model);
-    if (!load) {
-      load = new Promise((res, rej) => new this.T.GLTFLoader().load(this.propBase + def.model, gltf => res(gltf.scene), undefined, rej));
-      this._models.set(def.model, load);
-    }
-    load.then(scene => {
-      this._modelsReady.add(def.model);
+    const attach = scene => {
       const m = scene.clone(true);
       if (def.scale) m.scale.setScalar(def.scale);
       m.traverse(o => {
@@ -435,10 +428,26 @@ export class ThreeBuildAdapter {
           else o.material.map = this._atlases.get(def.pack);
         }
       });
-      holder.add(m); ph.visible = false;
+      holder.add(m);
       // picking/ghost code tags decorId on the group at sync time; late meshes need it too
       const id = g.children[0]?.userData?.decorId ?? holder.parent?.userData?.decorId;
       if (id != null) m.traverse(o => { o.userData.decorId = id; });
+    };
+    // Already-loaded model attaches synchronously — thumbnail rendering draws in the
+    // same tick, so a .then() append would still photograph the placeholder.
+    this._modelScenes ||= new Map();
+    const cached = this._modelScenes.get(def.model);
+    if (cached) { attach(cached); return; }
+    const ph = box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, '#888');   // until the model lands
+    let load = this._models.get(def.model);
+    if (!load) {
+      load = new Promise((res, rej) => new this.T.GLTFLoader().load(this.propBase + def.model, gltf => res(gltf.scene), undefined, rej));
+      this._models.set(def.model, load);
+    }
+    load.then(scene => {
+      this._modelsReady.add(def.model);
+      this._modelScenes.set(def.model, scene);
+      attach(scene); ph.visible = false;
     }).catch(() => { this._modelsReady.add(def.model); /* placeholder stays: a missing model never breaks the build */ });
   }
 

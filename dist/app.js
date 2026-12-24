@@ -3340,14 +3340,7 @@
       }
       const holder = new this.T.Group();
       g.add(holder);
-      const ph = box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, "#888");
-      let load = this._models.get(def.model);
-      if (!load) {
-        load = new Promise((res, rej) => new this.T.GLTFLoader().load(this.propBase + def.model, (gltf) => res(gltf.scene), void 0, rej));
-        this._models.set(def.model, load);
-      }
-      load.then((scene) => {
-        this._modelsReady.add(def.model);
+      const attach = (scene) => {
         const m = scene.clone(true);
         if (def.scale) m.scale.setScalar(def.scale);
         m.traverse((o) => {
@@ -3364,11 +3357,28 @@
           }
         });
         holder.add(m);
-        ph.visible = false;
         const id = g.children[0]?.userData?.decorId ?? holder.parent?.userData?.decorId;
         if (id != null) m.traverse((o) => {
           o.userData.decorId = id;
         });
+      };
+      this._modelScenes || (this._modelScenes = /* @__PURE__ */ new Map());
+      const cached = this._modelScenes.get(def.model);
+      if (cached) {
+        attach(cached);
+        return;
+      }
+      const ph = box(W * 0.85, def.h, D * 0.85, 0, def.h / 2, 0, "#888");
+      let load = this._models.get(def.model);
+      if (!load) {
+        load = new Promise((res, rej) => new this.T.GLTFLoader().load(this.propBase + def.model, (gltf) => res(gltf.scene), void 0, rej));
+        this._models.set(def.model, load);
+      }
+      load.then((scene) => {
+        this._modelsReady.add(def.model);
+        this._modelScenes.set(def.model, scene);
+        attach(scene);
+        ph.visible = false;
       }).catch(() => {
         this._modelsReady.add(def.model);
       });
