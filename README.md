@@ -220,3 +220,13 @@ npm test          # Node 18+
 npm run serve     # http://localhost:8080
 ```
 Games import the ES modules in `core/` and `adapters/` directly; the bundle is only for the sandbox page.
+
+## Smooth roofs
+
+Menu -> Gable/Hip roof adds a flat-shaded prism roof over the current building footprint
+at a snapped pitch (30/45/60 degrees, Menu -> Roof pitch cycles), 0.3 m overhang, one
+mesh / <=12 tris per roof — low-poly without voxel steps. Roof records
+(`{kind,x0,z0,x1,z1,y,pitch,overhang,color}`, metres) save in the optional `roofs`
+field; old readers ignore it. Pitch doubles as movement data for game adapters
+(30 walkable, 45 slide, 60 wall). Manual slope pieces for custom roofs are the
+planned follow-up; generator output is the same record either way.

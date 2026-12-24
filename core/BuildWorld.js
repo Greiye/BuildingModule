@@ -82,6 +82,7 @@ export class BuildWorld {
     this.decor = new Map(); this.occ = new Map();
     this.nextDecor = 1; this.nextPiece = 1;
     this.markers = [];        // gameplay data from generators: { kind, x, y, z, building, room? }
+    this.roofs = [];          // smooth prism roofs (core/roof.js records), optional save field
     this.wires = new Map();   // K of the air cell a wire runs through → { h: host key | 'ground', n: [nx,ny,nz] (host → wire) }
     this.power = null;        // set by core/Electric.js PowerGrid
     this.undoStack = []; this.redoStack = []; this.rec = null;
@@ -745,11 +746,11 @@ export class BuildWorld {
     for (const [k, c] of this.walls) if (c.e) wired.push(unEK(k));
     for (const [k, v] of this.wires) wires.push([...unK(k), v.h === 'ground' ? 0 : unKey(v.h), ...v.n]);
     const elec = wires.length || wired.length ? { wires, wired } : {};
-    return { format: 'build-world', version: 3, cell: CELL, thin: this.thin, mats, cells, walls, pieces, decor: [...this.decor.values()], markers: this.markers, ...elec, terrain: terrain ? this.terrain.serialize() : undefined };
+    return { format: 'build-world', version: 3, cell: CELL, thin: this.thin, mats, cells, walls, pieces, decor: [...this.decor.values()], markers: this.markers, ...(this.roofs.length ? { roofs: this.roofs } : {}), ...elec, terrain: terrain ? this.terrain.serialize() : undefined };
   }
   clear() {
     this.cells.clear(); this.walls.clear(); this.pieces.clear(); this.pgrid.clear(); this.hp.clear(); this.decor.clear(); this.occ.clear(); this.wires.clear();
-    this.undoStack.length = this.redoStack.length = 0; this.markers = [];
+    this.undoStack.length = this.redoStack.length = 0; this.markers = []; this.roofs = [];
   }
   load(data) {
     this.clear();
@@ -762,6 +763,7 @@ export class BuildWorld {
     for (const it of data?.wired || []) { const c = this.node(keyOf(it)); if (c) c.e = 1; }
     for (const [x, y, z, h, nx, ny, nz] of data?.wires || []) this.wires.set(K(x, y, z), { h: h === 0 ? 'ground' : keyOf(h), n: [nx, ny, nz] });
     this.markers = (data?.markers || []).map(m => ({ ...m }));
+    this.roofs = (data?.roofs || []).map(r => ({ ...r }));
     this._begin('load'); this._settle(); const r = this.rec; this.rec = null;
     this.emit('change', { ...r, kind: 'load', terrainAll: true });
     return r;

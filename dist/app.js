@@ -406,6 +406,7 @@
       this.nextDecor = 1;
       this.nextPiece = 1;
       this.markers = [];
+      this.roofs = [];
       this.wires = /* @__PURE__ */ new Map();
       this.power = null;
       this.undoStack = [];
@@ -1345,7 +1346,7 @@
       for (const [k, c] of this.walls) if (c.e) wired.push(unEK(k));
       for (const [k, v] of this.wires) wires.push([...unK(k), v.h === "ground" ? 0 : unKey(v.h), ...v.n]);
       const elec = wires.length || wired.length ? { wires, wired } : {};
-      return { format: "build-world", version: 3, cell: CELL, thin: this.thin, mats, cells, walls, pieces, decor: [...this.decor.values()], markers: this.markers, ...elec, terrain: terrain ? this.terrain.serialize() : void 0 };
+      return { format: "build-world", version: 3, cell: CELL, thin: this.thin, mats, cells, walls, pieces, decor: [...this.decor.values()], markers: this.markers, ...this.roofs.length ? { roofs: this.roofs } : {}, ...elec, terrain: terrain ? this.terrain.serialize() : void 0 };
     }
     clear() {
       this.cells.clear();
@@ -1358,6 +1359,7 @@
       this.wires.clear();
       this.undoStack.length = this.redoStack.length = 0;
       this.markers = [];
+      this.roofs = [];
     }
     load(data) {
       this.clear();
@@ -1373,6 +1375,7 @@
       }
       for (const [x, y, z, h, nx, ny, nz] of data?.wires || []) this.wires.set(K(x, y, z), { h: h === 0 ? "ground" : keyOf(h), n: [nx, ny, nz] });
       this.markers = (data?.markers || []).map((m) => ({ ...m }));
+      this.roofs = (data?.roofs || []).map((r2) => ({ ...r2 }));
       this._begin("load");
       this._settle();
       const r = this.rec;
@@ -1381,6 +1384,54 @@
       return r;
     }
   };
+
+  // core/roof.js
+  var ROOF_PITCHES = [30, 45, 60];
+  function roofGeometry({ kind = "gable", x0, z0, x1, z1, y, pitch = 45, overhang = 0.3 }) {
+    const o = overhang, a = x0 - o, b = x1 + o, c = z0 - o, d = z1 + o;
+    const w = b - a, dep = d - c, alongX = w >= dep;
+    const rise = Math.tan(pitch * Math.PI / 180) * (alongX ? dep : w) / 2;
+    const ry = y + rise, tris = [];
+    const tri = (p, q, r) => tris.push(...p, ...q, ...r);
+    const quad = (p, q, r, s) => {
+      tri(p, q, r);
+      tri(p, r, s);
+    };
+    const inset = kind === "hip" ? (alongX ? dep : w) / 2 : 0;
+    const r0 = alongX ? [a + inset, ry, (c + d) / 2] : [(a + b) / 2, ry, c + inset];
+    const r1 = alongX ? [b - inset, ry, (c + d) / 2] : [(a + b) / 2, ry, d - inset];
+    const A = [a, y, c], B = [b, y, c], C = [b, y, d], D = [a, y, d];
+    if (alongX) {
+      quad(D, C, r1, r0);
+      quad(B, A, r0, r1);
+      if (kind === "hip") {
+        tri(A, D, r0);
+        tri(C, B, r1);
+      } else {
+        tri(A, D, r0);
+        tri(C, B, r1);
+      }
+    } else {
+      quad(A, D, r1, r0);
+      quad(C, B, r0, r1);
+      tri(B, A, r0);
+      tri(D, C, r1);
+    }
+    quad(B, C, D, A);
+    return { positions: tris, rise, tris: tris.length / 9 };
+  }
+  function roofOverCells(cells, CELL2, { kind = "gable", pitch = 45, color = "#8a5a33" } = {}) {
+    if (!cells.length) return null;
+    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9, top = -1e9;
+    for (const [x, y, z] of cells) {
+      x0 = Math.min(x0, x);
+      z0 = Math.min(z0, z);
+      x1 = Math.max(x1, x);
+      z1 = Math.max(z1, z);
+      top = Math.max(top, y);
+    }
+    return { kind, x0: x0 * CELL2, z0: z0 * CELL2, x1: (x1 + 1) * CELL2, z1: (z1 + 1) * CELL2, y: (top + 1) * CELL2, pitch, overhang: 0.3, color };
+  }
 
   // core/props.js
   var P = (name, file, fp, h, tris, price) => ({
@@ -3162,6 +3213,23 @@
       this.scene.add(g);
       this.falling.push({ g, v: 0, t: -this.falling.length * 0.08 });
     }
+    _buildRoofs() {
+      if (this._roofGroup) {
+        this.root.remove(this._roofGroup);
+        this._roofGroup.traverse((o) => o.geometry?.dispose());
+      }
+      this._roofGroup = new this.T.Group();
+      this.root.add(this._roofGroup);
+      for (const r of this.world.roofs || []) {
+        const { positions } = roofGeometry(r);
+        const geo = new this.T.BufferGeometry();
+        geo.setAttribute("position", new this.T.Float32BufferAttribute(positions, 3));
+        geo.computeVertexNormals();
+        const m = new this.T.Mesh(geo, new this.T.MeshStandardMaterial({ color: r.color || "#8a5a33", roughness: 0.9, flatShading: true, side: this.T.DoubleSide }));
+        m.castShadow = m.receiveShadow = true;
+        this._roofGroup.add(m);
+      }
+    }
     rebuild() {
       const w = this.world, counts = {}, arms = /* @__PURE__ */ new Map();
       const bump = (key) => {
@@ -3250,6 +3318,7 @@
         if (im.instanceColor) im.instanceColor.needsUpdate = true;
       }
       this._paintPieces();
+      this._buildRoofs();
       this.dirty = false;
     }
     // ---------- ghost cells / cursor ----------
@@ -5126,6 +5195,17 @@
         b.setAttribute("aria-pressed", itemOn(it));
         if (it.thumb) thumb(b.firstChild, it.thumb());
       });
+    }, addRoof = function(kind) {
+      const cells = [...world.cells.keys()].map(unK);
+      const roof = roofOverCells(cells, CELL, { kind, pitch: S.roofPitch || 45 });
+      if (!roof) {
+        toast("Build some walls first");
+        return;
+      }
+      world.roofs = [roof];
+      view.dirty = true;
+      ui.pop = null;
+      toast(`${kind} roof ${roof.pitch}\xB0 \u2014 smooth prism, one mesh`);
     }, toggleIntegrity = function() {
       view.setIntegrity(!view.integrity);
       if (view.integrity && elec.overlay) elec.setOverlay(false);
@@ -6514,7 +6594,7 @@
     const row = (a, name, on, key = "") => `<button data-m="${a}"${on == null ? "" : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`;
     const POPS = {
       view: () => row("integ", "Integrity", view.integrity, "I") + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : "") + row("power", "Power", elec.overlay, "U") + row("vines", "Vines", S.vines.on, "V") + row("light", "Lighting panel", S.light),
-      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
+      menu: () => row("load", "Load") + row("reset", "Reset world") + row("yard", "Parkour yard") + "<hr>" + row("roofGable", `Gable roof ${S.roofPitch || 45}\xB0`) + row("roofHip", `Hip roof ${S.roofPitch || 45}\xB0`) + row("roofPitch", "Roof pitch 30/45/60") + row("roofClear", "Remove roofs") + "<hr>" + row("stats", "World totals") + row("keys", "Shortcuts"),
       stats: () => {
         const s = world.stats(), pw = powerTotals(), dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
         return `<b>World totals</b><dl>${dl("Blocks", s.cells) + dl("Walls", s.walls) + dl("Pieces", s.pieces) + dl("Decor", s.decor) + dl("Power supply", `${Math.round(pw.s).toLocaleString()} W`) + dl("Power demand", `${Math.round(pw.d).toLocaleString()} W`) + dl("Wire", `${(s.wires + s.wired) * CELL} m`)}</dl><hr><dl>${Object.entries(s.byMat).sort((a, b) => b[1] - a[1]).map(([m, n]) => dl(`<span class="sw" style="background:${world.mats[m].color}"></span> ${esc(world.mats[m].name)}`, n)).join("")}</dl>`;
@@ -6542,6 +6622,19 @@
       },
       keys: () => {
         ui.pop = "keys";
+      },
+      roofGable: () => addRoof("gable"),
+      roofHip: () => addRoof("hip"),
+      roofPitch: () => {
+        const i = ROOF_PITCHES.indexOf(S.roofPitch || 45);
+        S.roofPitch = ROOF_PITCHES[(i + 1) % ROOF_PITCHES.length];
+        toast(`Roof pitch ${S.roofPitch}\xB0`);
+      },
+      roofClear: () => {
+        world.roofs = [];
+        view.dirty = true;
+        ui.pop = null;
+        toast("Roofs removed");
       }
     };
     $("pop").addEventListener("click", (e) => {

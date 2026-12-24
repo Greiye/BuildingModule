@@ -3,6 +3,7 @@
 // collapse debris. THREE is injected, so it works with any r12x+ build.
 import { CELL, K, unK, unEK, supportColor, LAYERS } from '../../core/BuildWorld.js';
 import { buildDevice } from './deviceMeshes.js';
+import { roofGeometry } from '../../core/roof.js';
 import { previewWorldVines } from '../../core/Vines.js';
 
 export class ThreeBuildAdapter {
@@ -294,6 +295,20 @@ export class ThreeBuildAdapter {
     this.scene.add(g); this.falling.push({ g, v: 0, t: -this.falling.length * 0.08 });
   }
 
+  _buildRoofs() {
+    if (this._roofGroup) { this.root.remove(this._roofGroup); this._roofGroup.traverse(o => o.geometry?.dispose()); }
+    this._roofGroup = new this.T.Group(); this.root.add(this._roofGroup);
+    for (const r of this.world.roofs || []) {
+      const { positions } = roofGeometry(r);
+      const geo = new this.T.BufferGeometry();
+      geo.setAttribute('position', new this.T.Float32BufferAttribute(positions, 3));
+      geo.computeVertexNormals();   // non-indexed => flat shading, clean low-poly facets
+      const m = new this.T.Mesh(geo, new this.T.MeshStandardMaterial({ color: r.color || '#8a5a33', roughness: 0.9, flatShading: true, side: this.T.DoubleSide }));
+      m.castShadow = m.receiveShadow = true;
+      this._roofGroup.add(m);
+    }
+  }
+
   rebuild() {
     const w = this.world, counts = {}, arms = new Map();
     const bump = key => { counts[key] = (counts[key] || 0) + 1; };
@@ -345,6 +360,7 @@ export class ThreeBuildAdapter {
     }
     for (const im of Object.values(fill)) { im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
     this._paintPieces();
+    this._buildRoofs();
     this.dirty = false;
   }
 
