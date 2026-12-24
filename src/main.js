@@ -222,6 +222,9 @@ function addRoof(kind) {
   const roof = b && { kind, x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1,
     y: thatchY.length ? Math.min(...thatchY) : b.y1, pitch: S.roofPitch || 45, overhang: 0.3, color: '#c9a75a' };
   if (!roof) { toast('Build some walls first'); return; }
+  // Remove the stepped thatch blocks the smooth prism replaces (undoable via carve).
+  const stepped = best.filter(k => k >= 0 && world.cells.get(k)?.m === 'thatch').map(unK);
+  if (stepped.length) world.carve(stepped);
   world.roofs = [roof]; view.dirty = true; ui.pop = null;
   toast(`${kind} roof ${roof.pitch}° — smooth prism, one mesh`);
 }

@@ -5255,6 +5255,8 @@
         toast("Build some walls first");
         return;
       }
+      const stepped = best.filter((k) => k >= 0 && world.cells.get(k)?.m === "thatch").map(unK);
+      if (stepped.length) world.carve(stepped);
       world.roofs = [roof];
       view.dirty = true;
       ui.pop = null;
