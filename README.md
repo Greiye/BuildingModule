@@ -95,6 +95,72 @@ Twelve KayKit Dungeon Remastered props (CC0, `assets/props/dungeon/`, 6,284 tris
 
 Removable / A/B, sandbox URL flags: `?props=glb` (default, real models), `?props=primitive` (two-box retextured-primitive proxy per prop — the any-device fallback), `?props=0` (slice out of the catalog; saves that placed props load with them skipped). In code: `new BuildWorld({ decor: withDungeonProps(DECOR, on) })` and `new ThreeBuildAdapter({ ..., propMode: 'glb' | 'primitive' })`. Deleting `core/props.js` + `assets/props/` removes the feature whole. Props swap to their two-box proxy beyond 25 m (`?lod=<metres>`, `?lod=0` disables). The top bar shows placed prop triangles against the 5,000/room budget (red over) plus total draw calls. GLBs ship textureless; the pack's identical atlas is one shared `assets/props/dungeon/atlas.png` (slice 574 KB -> 383 KB + 16 KB atlas).
 
+## Cave entrance (procedural GLB decor + terrain composition)
+
+A jungle cave entrance — wide mossy facade with an arched mouth (9.5 m), dark tunnel bore
+(7 m, colours dying to black), vine curtain, fern clusters and moss boulders — as five floor
+decor defs in `core/cave.js`, shown under Furnish → Cave. The local CC0 kits don't cover this
+(Kenney's cave gate is a narrow brown arch; the foliage on hand is potted), so the GLBs in
+`assets/props/cave/` are procedural: vertex colours, flat shading, one material each,
+1,847 tris for one of each. Regenerate with `node tools/gen-cave-assets.mjs` (seeded, so the
+same assets every run; tri counts in `core/cave.js` are its measured output and a test checks
+them against the files).
+
+Menu → Generate cave entrance composes the whole scene (`demo/cave.js`): terrain heightfield
+sculpted into dirt mounds flanking a flat dirt path, moss/stone paint, a hill burying the
+facade sides, the five props placed (17 decor, 3,077 prop tris — under the 5,000/room
+budget), and an `entrance` gameplay marker at the mouth. Same removable seam as the dungeon
+props: `?props=0` takes both slices out of the catalog, `?props=primitive` proxies them, and
+`withCaveProps(DECOR, on)` is the code switch.
+
+## Floor 1 ruin kit (procedural GLB decor + courtyard composition)
+
+Fourteen overgrown-temple pieces from the Chapter 1 dungeon feel refs — pale limestone
+grid/flagstone floors with moss staining, grass tiles, rubble wall, rock cluster, intact and
+broken columns, pedestal, circular dais, ruined arch, ruined stairs, giant mushroom, teal
+glowing pool, and a golden statue — as floor decor defs in `core/ruin.js`, shown under
+Furnish → Ruin. Free-first check: KayKit dungeon pieces are dark grey-blue, texture-atlas
+coloured, on a 4 m grid, so they fight the pale-limestone/moss palette; 13 pieces are
+procedural (`tools/gen-ruin-assets.mjs`, seeded, vertex colours, one material each,
+1,883 tris for one of each). The statue is the one reuse: Kenney Mini Arena statue (CC0),
+geometry original, texture stripped and recoloured gold/limestone
+(`tools/recolor-statue.mjs`, 549 tris). Kit total 2,432 tris for one of each; tri counts in
+`core/ruin.js` are measured output and a test checks them against the files. Floor tiles,
+dais and pool are `flat` decor (no occupancy), so columns/statue/ferns can stand on them.
+
+Menu → Generate ruin courtyard composes a Floor 1 test scene (`demo/ruin.js`): path with
+grass edges, dais + golden statue centre, arch + stairs beyond, columns, mushrooms, teal
+pool, ferns, objective/entrance markers — 36 decor, 4,776 prop tris. `?scene=ruin` (or
+`?scene=cave`) auto-generates on load for screenshots/deep links. Same removable seam:
+`?props=0` takes the slice out of the catalog, `?props=primitive` proxies it, and
+`withRuinProps(DECOR, on)` is the code switch. Warm-interior pieces (barrel table, candle
+chandelier) are still deferred.
+
+## Floor 2 / boss kit (procedural GLB decor + arena composition)
+
+Twenty-four darker-temple pieces from Michael's Chapter 1 decisions — temple-guardian
+magical golem (3.3 m, teal chest core), hip-sized magical-battery artifact (the objective,
+replacing the golden statue), gold pile + mountain of gold, the nine trap-card types
+(poison dart wall, scythe, spike pit, foot spike, corner scythe, falling block, acid
+bucket, falling pit, steel tooth — each with a visible tripwire/plate trigger), pressure
+plate, rolling boulder + groove, loan items (torch lit/unlit, rope coil, grapple), dark
+floor/wall variants, translucent sun-crack light shaft, and a bandit tavern-boss miniature
+(red cape, hand crossbow — placeholder silhouette for the character pipeline) — as floor
+decor defs in `core/floor2.js`, shown under Furnish → Floor 2. Free-first check: KayKit's
+coin stack is 1,776 tris and its torch/spike pieces are texture-atlas coloured on a 4 m
+grid, so all 24 are procedural (`tools/gen-floor2-assets.mjs`, seeded, vertex colours, one
+material each, 5,361 tris for one of each; the golem's 1,128 is the deliberate boss
+exception). Tri counts in `core/floor2.js` are measured output, checked by tests. Dark
+floor, groove, pressure plate, falling pit and sun shaft are `flat` decor.
+
+Menu → Generate Floor 2 arena composes a test scene (`demo/floor2.js`): dark floor, golem
+under a sun shaft, artifact on pedestal, gold mountains, trap row, loan items, bandit for
+scale — 42 decor, 7,672 prop tris (packs every piece, so over the one-room budget by
+design). `?scene=floor2` auto-generates on load. Same removable seam: `?props=0` takes
+the slice out, `?props=primitive` proxies it, `withFloor2Props(DECOR, on)` is the code
+switch. Software renders (headless WebGL blocked in the agent env):
+`node tools/render-floor2.mjs <outDir>`.
+
 ## Copy a part (sandbox)
 
 Middle-click a part, or press **T** or the eyedropper and then click it, to select the tool, part, material and rotation that made it. With Paint active it copies the colour, with Replace the material. **Delete** removes the part under the cursor (middle-click used to).
