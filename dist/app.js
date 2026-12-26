@@ -7733,7 +7733,7 @@
     const thumb = makeThumbs({ THREE, view, world });
     const ui = { cat: "build", tab: "Structure", q: "", fold: false, pop: null, last: {}, tiles: "" };
     const itemOn = (it) => it.tool === S2.tool && (!it.on || it.on());
-    const TABS = { build: ["Structure", "Blocks", "Parkour"], furnish: ["Furniture", "Dungeon", "Cave", "Ruin", "Floor 2", "Monsters", "Wall", "Lights", "Tabletop"], terrain: ["Shape", "Ground"], power: ["Wiring", "Supply", "Controls", "Devices"] };
+    const TABS = { build: ["Structure", "Blocks", "Parkour"], furnish: ["Furniture", "Dungeon", "Cave", "Ruin", "Floor 2", "Monsters", "Tavern", "Wall", "Lights", "Tabletop"], terrain: ["Shape", "Ground"], power: ["Wiring", "Supply", "Controls", "Devices"] };
     const seg = (label, act, opts, cur, cls = "") => `<div class="opt ${cls}" role="group" aria-label="${label}"><span>${label}</span><div class="seg">${opts.map(([v, n]) => `<button data-o="${act}" data-v="${v}" aria-pressed="${v === cur}">${esc(n)}</button>`).join("")}</div></div>`;
     const swatches = (label, act, list, cur, extra = "") => `<div class="opt" role="group" aria-label="${label}"><span>${label}</span><div class="sws">${list.map(([v, n, c]) => `<button class="swb" data-o="${act}" data-v="${v}" aria-pressed="${v === cur}" aria-label="${esc(n)}" title="${esc(n)}" style="--c:${c}"></button>`).join("")}${extra}</div></div>`;
     const pickList = (label, act, opts, cur) => `<label class="opt"><span>${label}</span><select data-o="${act}">${opts.map(([v, n]) => `<option value="${v}"${v === cur ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`;
@@ -7988,6 +7988,7 @@
       },
       cave: () => {
         ui.pop = null;
+        view.lodDist = 0;
         const c = buildCaveEntrance(world);
         view.dirty = true;
         view.decorDirty = true;
@@ -7998,6 +7999,7 @@
       },
       ruin: () => {
         ui.pop = null;
+        view.lodDist = 0;
         const c = buildRuinCourtyard(world);
         view.dirty = true;
         view.decorDirty = true;
@@ -8011,6 +8013,7 @@
       },
       monsters: () => {
         ui.pop = null;
+        view.lodDist = 0;
         const c = buildMonsterLineup(world);
         view.dirty = true;
         view.decorDirty = true;
@@ -8024,6 +8027,7 @@
       },
       tavern: () => {
         ui.pop = null;
+        view.lodDist = 0;
         const c = buildTavern(world);
         view.dirty = true;
         view.decorDirty = true;
@@ -8037,6 +8041,7 @@
       },
       floor2: () => {
         ui.pop = null;
+        view.lodDist = 0;
         const c = buildFloor2Arena(world);
         view.dirty = true;
         view.decorDirty = true;
