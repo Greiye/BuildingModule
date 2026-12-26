@@ -8,12 +8,22 @@ import { detectRooms, roomSummary } from '../core/rooms.js';
 import { upgradeTier } from '../core/tiers.js';
 import { zoomTarget, inertiaStep, clampPitch, clampDist } from '../core/camera.js';
 import { withDungeonProps } from '../core/props.js';
+import { withCaveProps } from '../core/cave.js';
+import { withRuinProps } from '../core/ruin.js';
+import { withFloor2Props } from '../core/floor2.js';
+import { withMonsterProps } from '../core/monsters.js';
+import { withTavernProps } from '../core/tavern.js';
 import { PawnBuilder } from '../core/PawnBuilder.js';
 import { PlayerController } from '../core/PlayerController.js';
 import { ThreeBuildAdapter } from '../adapters/three/ThreeBuildAdapter.js';
 import { ThreePawn } from '../adapters/three/ThreePawn.js';
 import { buildSeed } from '../demo/seed.js';
 import { buildShowcase } from '../demo/showcase.js';
+import { buildCaveEntrance } from '../demo/cave.js';
+import { buildRuinCourtyard } from '../demo/ruin.js';
+import { buildFloor2Arena } from '../demo/floor2.js';
+import { buildMonsterLineup } from '../demo/monsters.js';
+import { buildTavern } from '../demo/tavern.js';
 import { buildParkourYard } from '../demo/parkour.js';
 import { DayNight } from '../adapters/three/DayNight.js';
 import { PowerGrid } from '../core/Electric.js';
@@ -58,7 +68,7 @@ for (let i = 0; i < 80; i++) {
 // Dungeon props (core/props.js): ?props=glb (default) | primitive (proxy boxes, any-device
 // fallback) | 0 (slice removed from the catalog). Removable-unit A/B switch.
 const PROPS = new URLSearchParams(location.search).get('props') || 'glb';
-const world = new BuildWorld({ decor: withDungeonProps(BASE_DECOR, PROPS !== '0') });
+const world = new BuildWorld({ decor: withTavernProps(withMonsterProps(withFloor2Props(withRuinProps(withCaveProps(withDungeonProps(BASE_DECOR, PROPS !== '0'), PROPS !== '0'), PROPS !== '0'), PROPS !== '0'), PROPS !== '0'), PROPS !== '0') });
 const LOD = new URLSearchParams(location.search).get('lod');
 const view = new ThreeBuildAdapter({ THREE, scene, world, propMode: PROPS === 'primitive' ? 'primitive' : 'glb', lodDist: LOD === '0' ? 0 : Number(LOD) || 25 });
 const grid = new PowerGrid(world);
@@ -114,7 +124,7 @@ const ITEMS = [
   { cat: 'edit', name: 'Paint', tool: 'paint', icon: 'paint' },
   { cat: 'edit', name: 'Damage', tool: 'strike', icon: 'strike', tip: 'Hit a part to test how it holds up' },
   { cat: 'edit', name: 'Repair', tool: 'repair', icon: 'repair' },
-  ...DECOR.map(id => { const d = world.decorDefs[id]; return { cat: 'furnish', tab: d.group === 'dungeon' ? 'Dungeon' : d.glow && id !== 'hearth' ? 'Lights' : d.rule === 'wall' ? 'Wall' : d.rule === 'surface' ? 'Tabletop' : 'Furniture', tip: d.model && PROPS === 'glb' ? `${d.tris} tris · ${d.pack}` : undefined, name: d.name, cost: d.price, tool: 'decor', on: () => S.decor === id, set: () => { S.decor = id; }, thumb: () => `decor:${id}` }; }),
+  ...DECOR.map(id => { const d = world.decorDefs[id]; return { cat: 'furnish', tab: d.group === 'dungeon' ? 'Dungeon' : d.group === 'cave' ? 'Cave' : d.group === 'ruin' ? 'Ruin' : d.group === 'floor2' ? 'Floor 2' : d.group === 'monsters' ? 'Monsters' : d.group === 'tavern' ? 'Tavern' : d.glow && id !== 'hearth' ? 'Lights' : d.rule === 'wall' ? 'Wall' : d.rule === 'surface' ? 'Tabletop' : 'Furniture', tip: d.model && PROPS === 'glb' ? `${d.tris} tris · ${d.pack}` : undefined, name: d.name, cost: d.price, tool: 'decor', on: () => S.decor === id, set: () => { S.decor = id; }, thumb: () => `decor:${id}` }; }),
   ...TERR.filter(([id]) => id !== 'paint').map(([id, name]) => ({ cat: 'terrain', tab: 'Shape', name, tool: 'terrain', icon: id, on: () => S.terr.op === id, set: () => { S.terr.op = id; } })),
   ...LAYERS.map((l, i) => ({ cat: 'terrain', tab: 'Ground', name: l.name, tool: 'terrain', color: l.color, on: () => S.terr.op === 'paint' && S.terr.layer === i, set: () => { S.terr.op = 'paint'; S.terr.layer = i; } })),
   ...[['wire', 'Wire'], ['wired', 'Wire in walls'], ['use', 'Use a device']].map(([id, name]) => ({ cat: 'power', tab: 'Wiring', name, tool: 'electric', icon: id, on: () => S.el.mode === id, set: () => { S.el.mode = id; } })),
@@ -124,7 +134,7 @@ const ITEMS = [
 const thumb = makeThumbs({ THREE, view, world });
 const ui = { cat: 'build', tab: 'Structure', q: '', fold: false, pop: null, last: {}, tiles: '' };
 const itemOn = it => it.tool === S.tool && (!it.on || it.on());
-const TABS = { build: ['Structure', 'Blocks', 'Parkour'], furnish: ['Furniture', 'Dungeon', 'Wall', 'Lights', 'Tabletop'], terrain: ['Shape', 'Ground'], power: ['Wiring', 'Supply', 'Controls', 'Devices'] };
+const TABS = { build: ['Structure', 'Blocks', 'Parkour'], furnish: ['Furniture', 'Dungeon', 'Cave', 'Ruin', 'Floor 2', 'Monsters', 'Wall', 'Lights', 'Tabletop'], terrain: ['Shape', 'Ground'], power: ['Wiring', 'Supply', 'Controls', 'Devices'] };
 /** Opens the catalog where the active tool lives, so shortcuts and the eyedropper show what they picked. */
 function showActive() {
   const it = ITEMS.find(itemOn); if (!it) return;
@@ -198,7 +208,7 @@ const SHORTCUTS = [['1 to 9, 0, −, =, L', 'tools'], ['/', 'search the catalog'
 const row = (a, name, on, key = '') => `<button data-m="${a}"${on == null ? '' : ` aria-pressed="${!!on}"`}><span>${name}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
 const POPS = {
   view: () => row('integ', 'Integrity', view.integrity, 'I') + (view.integrity ? '<div class="legend"><em></em>grounded <i></i> weak to strong</div>' : '') + row('power', 'Power', elec.overlay, 'U') + row('vines', 'Vines', S.vines.on, 'V') + row('light', 'Lighting panel', S.light),
-  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofColor', `Roof colour: ${(ROOF_COLORS[S.roofColor || 0])[0]}`) + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + row('showcase', 'Generate showcase building') + row('validate', 'Validate building') + '<hr>'
+  menu: () => row('load', 'Load') + row('reset', 'Reset world') + row('yard', 'Parkour yard') + '<hr>' + row('roofGable', `Gable roof ${S.roofPitch || 45}°`) + row('roofHip', `Hip roof ${S.roofPitch || 45}°`) + row('roofPitch', 'Roof pitch 30/45/60') + row('roofColor', `Roof colour: ${(ROOF_COLORS[S.roofColor || 0])[0]}`) + row('roofClear', 'Remove roofs') + row('comfort', 'Use nearest comfort item') + row('showcase', 'Generate showcase building') + row('cave', 'Generate cave entrance') + row('ruin', 'Generate ruin courtyard') + row('floor2', 'Generate Floor 2 arena') + row('monsters', 'Generate monster lineup') + row('tavern', 'Generate tavern') + row('validate', 'Validate building') + '<hr>'
     + row('bpCopy', 'Copy blueprint (click building)') + row('bpStamp', BP.data ? `Stamp blueprint: ${esc(BP.data.name)}` : 'Stamp blueprint (copy one first)') + row('bpRotate', `Blueprint rotation ${BP.rot * 90}°`) + row('bpDownload', 'Download blueprint JSON') + row('bpImport', 'Import blueprint JSON')
     + row('upgrade', 'Upgrade structure tier (Y)') + row('floorUp', `Floor: ${S.floor == null ? 'all' : S.floor + 1} (PgUp/PgDn)`) + row('snapCam', 'Snap camera to building (B)') + '<hr>' + row('stats', 'World totals') + row('keys', 'Shortcuts'),
   stats: () => {
@@ -232,6 +242,11 @@ const MENU = {
   floorUp: () => cycleFloor(1),
   snapCam: () => { ui.pop = null; snapCamera(); },
   showcase: () => { ui.pop = null; const c = buildShowcase(world); view.dirty = true; view.decorDirty = true; cam.t.set(c.x, 1.2, c.z); renderStats(); toast('Showcase cottage: smooth roof, dungeon props, comfort items'); },
+  cave: () => { ui.pop = null; const c = buildCaveEntrance(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); renderStats(); toast(`Cave entrance: mossy facade, tunnel, ferns and vines (${c.tris.toLocaleString()} prop tris)`); },
+  ruin: () => { ui.pop = null; const c = buildRuinCourtyard(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.4, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 24; renderStats(); toast(`Ruin courtyard: dais, golden statue, arch, teal pool (${c.tris.toLocaleString()} prop tris)`); },
+  monsters: () => { ui.pop = null; const c = buildMonsterLineup(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 26; renderStats(); toast(`Monster lineup: sentinel, sporecap, screecher + golem boss (${c.tris.toLocaleString()} prop tris)`); },
+  tavern: () => { ui.pop = null; const c = buildTavern(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 26; renderStats(); toast(`Tavern: dragon-head fireplace, cauldron, curved bar (${c.tris.toLocaleString()} prop tris)`); },
+  floor2: () => { ui.pop = null; const c = buildFloor2Arena(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 26; renderStats(); toast(`Floor 2 arena: golem, battery artifact, gold, traps (${c.tris.toLocaleString()} prop tris)`); },
 };
 function addRoof(kind) {
   // Roof the largest connected structure only (not the whole world incl. parkour beams),
@@ -1184,4 +1199,6 @@ function start(data) {
 }
 window.claude?.hot?.snapshot?.(() => ({ world: world.serialize(), light: { ...rig.o }, S: { ...S }, cam: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, t: cam.t.toArray() } }));
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+const SCENE = new URLSearchParams(location.search).get('scene');
+if (SCENE === 'ruin' || SCENE === 'cave' || SCENE === 'floor2' || SCENE === 'monsters' || SCENE === 'tavern') setTimeout(() => MENU[SCENE](), 60);
 }
