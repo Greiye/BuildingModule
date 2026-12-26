@@ -4107,6 +4107,16 @@
       if (this.lodDist > 0 && !override) this._lodProps.push({ g, holder, proxyGroup });
       const attach = (scene) => {
         const m = scene.clone(true);
+        const srcNodes = [], dstNodes = [];
+        scene.traverse((o) => srcNodes.push(o));
+        m.traverse((o) => dstNodes.push(o));
+        const nodeMap = new Map(srcNodes.map((o, i) => [o, dstNodes[i]]));
+        m.traverse((o) => {
+          if (o.isSkinnedMesh && o.skeleton) {
+            o.bind(new this.T.Skeleton(o.skeleton.bones.map((b) => nodeMap.get(b) || b), o.skeleton.boneInverses), o.bindMatrix);
+            o.frustumCulled = false;
+          }
+        });
         if (def.scale) m.scale.setScalar(def.scale);
         m.traverse((o) => {
           if (!o.isMesh) return;
@@ -4950,7 +4960,7 @@
     put("ruinColumnBroken", 7, 58, 0, 1);
     put("ruinPedestal", -8, 64, 0.1);
     put("ruinPedestal", 6, 64, 0.1);
-    put("ruinTealPool", 11, 47);
+    put("ruinTealPool", 5, 49);
     put("ruinMushroom", 12, 41);
     put("ruinMushroom", -16, 43);
     put("ruinRubbleWall", -19, 47, 0, 1);
@@ -7612,6 +7622,9 @@
     const pawn = new PawnBuilder(world, { start: { x: 3.2, y: 0, z: 6.5 } });
     const pawnView = new ThreePawn({ THREE, scene, gltf: soldier_gltf_default });
     const placeTrees = () => trees.forEach((t) => t.position.set(t.userData.xz[0], world.terrain.heightAt(...t.userData.xz) - 0.1, t.userData.xz[1]));
+    const clearTrees = (cx, cz, r = 24) => trees.forEach((t) => {
+      t.visible = Math.hypot(t.userData.xz[0] - cx, t.userData.xz[1] - cz) > r;
+    });
     const MATS = Object.keys(world.mats), STAMPS2 = Object.keys(world.stamps), PIECES2 = Object.keys(world.pieceDefs);
     const DECOR2 = Object.keys(world.decorDefs).filter((id) => !world.decorDefs[id].elec), DEVICES = Object.keys(world.decorDefs).filter((id) => world.decorDefs[id].elec);
     const PAINT = ["#2f8f86", "#4f7a3a", "#8e3b3b", "#c9a14a", "#3c5a8f", "#e9e4d6", "#2b2b2e", "#b56a8a"];
@@ -7683,6 +7696,7 @@
     const status = (m, bad) => {
       const s = $("status");
       s.textContent = m;
+      s.style.display = m ? "" : "none";
       s.classList.toggle("bad", !!bad);
     };
     const btn = (id, label, on, extra = "") => `<button id="${id}" aria-pressed="${!!on}">${extra}${esc(label)}</button>`;
@@ -7994,6 +8008,8 @@
         view.decorDirty = true;
         view.setMarkers(world.markers, S2.gen.markers);
         cam.t.set(c.x, 1.6, c.z);
+        clearTrees(c.x, c.z);
+        status("");
         renderStats();
         toast(`Cave entrance: mossy facade, tunnel, ferns and vines (${c.tris.toLocaleString()} prop tris)`);
       },
@@ -8008,6 +8024,8 @@
         cam.yaw = 0;
         cam.pitch = 0.42;
         cam.dist = 24;
+        clearTrees(c.x, c.z);
+        status("");
         renderStats();
         toast(`Ruin courtyard: dais, golden statue, arch, teal pool (${c.tris.toLocaleString()} prop tris)`);
       },
@@ -8022,6 +8040,8 @@
         cam.yaw = 0;
         cam.pitch = 0.42;
         cam.dist = 26;
+        clearTrees(c.x, c.z);
+        status("");
         renderStats();
         toast(`Monster lineup: sentinel, sporecap, screecher + golem boss (${c.tris.toLocaleString()} prop tris)`);
       },
@@ -8036,6 +8056,8 @@
         cam.yaw = 0;
         cam.pitch = 0.42;
         cam.dist = 26;
+        clearTrees(c.x, c.z);
+        status("");
         renderStats();
         toast(`Tavern: dragon-head fireplace, cauldron, curved bar (${c.tris.toLocaleString()} prop tris)`);
       },
@@ -8050,6 +8072,8 @@
         cam.yaw = 0;
         cam.pitch = 0.42;
         cam.dist = 26;
+        clearTrees(c.x, c.z);
+        status("");
         renderStats();
         toast(`Floor 2 arena: golem, battery artifact, gold, traps (${c.tris.toLocaleString()} prop tris)`);
       }
