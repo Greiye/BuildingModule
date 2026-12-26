@@ -455,7 +455,19 @@ export class ThreeBuildAdapter {
     const holder = new this.T.Group(); g.add(holder);
     if (this.lodDist > 0 && !override) this._lodProps.push({ g, holder, proxyGroup });
     const attach = scene => {
+      // Skeleton-aware clone: plain clone() leaves SkinnedMesh.skeleton pointing
+      // at the source scene's bones (never in the render graph, stale matrices),
+      // so skinned props (sporecap/bat) collapse/invisible in scene + thumbnails.
       const m = scene.clone(true);
+      const srcNodes = [], dstNodes = [];
+      scene.traverse(o => srcNodes.push(o)); m.traverse(o => dstNodes.push(o));
+      const nodeMap = new Map(srcNodes.map((o, i) => [o, dstNodes[i]]));
+      m.traverse(o => {
+        if (o.isSkinnedMesh && o.skeleton) {
+          o.bind(new this.T.Skeleton(o.skeleton.bones.map(b => nodeMap.get(b) || b), o.skeleton.boneInverses), o.bindMatrix);
+          o.frustumCulled = false;   // geometry bounds are bind-pose tiny; skinning moves verts
+        }
+      });
       if (def.scale) m.scale.setScalar(def.scale);
       m.traverse(o => {
         if (!o.isMesh) return;
