@@ -54,7 +54,7 @@ export function buildRuinCourtyard(w) {
   put('ruinColumnBroken', -11, 60); put('ruinColumnBroken', 7, 58, 0, 1);
   put('ruinPedestal', -8, 64, 0.1); put('ruinPedestal', 6, 64, 0.1);
   // ecosystem accent: teal pool east, giant mushrooms both sides
-  put('ruinTealPool', 11, 47);
+  put('ruinTealPool', 5, 49); // east of dais, inside default camera frame (was x=7 m, off-frame portrait)
   put('ruinMushroom', 12, 41); put('ruinMushroom', -16, 43);
   // broken edges: rubble walls, rock clusters, ferns
   put('ruinRubbleWall', -19, 47, 0, 1); put('ruinRubbleWall', 17, 50, 0, 1);

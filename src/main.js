@@ -76,6 +76,10 @@ const elec = new ThreeElectric({ THREE, scene, world, grid, view });
 const pawn = new PawnBuilder(world, { start: { x: 3.2, y: 0, z: 6.5 } });
 const pawnView = new ThreePawn({ THREE, scene, gltf: soldier });
 const placeTrees = () => trees.forEach(t => t.position.set(t.userData.xz[0], world.terrain.heightAt(...t.userData.xz) - 0.1, t.userData.xz[1]));
+// Chapter 1 scene sites sit inside the ambient pine ring; clear pines near the
+// generated scene (incl. the camera corridor south of it) so they can't block
+// the default shot. Recomputed per scene, so other areas keep their trees.
+const clearTrees = (cx, cz, r = 24) => trees.forEach(t => { t.visible = Math.hypot(t.userData.xz[0] - cx, t.userData.xz[1] - cz) > r; });
 const MATS = Object.keys(world.mats), STAMPS = Object.keys(world.stamps), PIECES = Object.keys(world.pieceDefs);
 const DECOR = Object.keys(world.decorDefs).filter(id => !world.decorDefs[id].elec), DEVICES = Object.keys(world.decorDefs).filter(id => world.decorDefs[id].elec);
 const PAINT = ['#2f8f86', '#4f7a3a', '#8e3b3b', '#c9a14a', '#3c5a8f', '#e9e4d6', '#2b2b2e', '#b56a8a'];
@@ -108,7 +112,7 @@ try { BP.data = JSON.parse(localStorage.getItem('building-blueprint') || 'null')
 // ---------- UI ----------
 let toastT;
 const toast = (m, bad) => { const t = $('toast'); t.textContent = m; t.style.color = bad ? 'var(--bad)' : ''; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 1300); };
-const status = (m, bad) => { const s = $('status'); s.textContent = m; s.classList.toggle('bad', !!bad); };
+const status = (m, bad) => { const s = $('status'); s.textContent = m; s.style.display = m ? '' : 'none'; s.classList.toggle('bad', !!bad); };
 const btn = (id, label, on, extra = '') => `<button id="${id}" aria-pressed="${!!on}">${extra}${esc(label)}</button>`;
 /* The catalog, after The Sims' build mode: pick a category, pick a picture, and only that item's options show.
    Each item names the tool it uses, the state it sets and the picture that stands for it. */
@@ -242,11 +246,11 @@ const MENU = {
   floorUp: () => cycleFloor(1),
   snapCam: () => { ui.pop = null; snapCamera(); },
   showcase: () => { ui.pop = null; const c = buildShowcase(world); view.dirty = true; view.decorDirty = true; cam.t.set(c.x, 1.2, c.z); renderStats(); toast('Showcase cottage: smooth roof, dungeon props, comfort items'); },
-  cave: () => { ui.pop = null; view.lodDist = 0; const c = buildCaveEntrance(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); renderStats(); toast(`Cave entrance: mossy facade, tunnel, ferns and vines (${c.tris.toLocaleString()} prop tris)`); },
-  ruin: () => { ui.pop = null; view.lodDist = 0; const c = buildRuinCourtyard(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.4, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 24; renderStats(); toast(`Ruin courtyard: dais, golden statue, arch, teal pool (${c.tris.toLocaleString()} prop tris)`); },
-  monsters: () => { ui.pop = null; view.lodDist = 0; const c = buildMonsterLineup(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 26; renderStats(); toast(`Monster lineup: sentinel, sporecap, screecher + golem boss (${c.tris.toLocaleString()} prop tris)`); },
-  tavern: () => { ui.pop = null; view.lodDist = 0; const c = buildTavern(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 26; renderStats(); toast(`Tavern: dragon-head fireplace, cauldron, curved bar (${c.tris.toLocaleString()} prop tris)`); },
-  floor2: () => { ui.pop = null; view.lodDist = 0; const c = buildFloor2Arena(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 26; renderStats(); toast(`Floor 2 arena: golem, battery artifact, gold, traps (${c.tris.toLocaleString()} prop tris)`); },
+  cave: () => { ui.pop = null; view.lodDist = 0; const c = buildCaveEntrance(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); clearTrees(c.x, c.z); status(''); renderStats(); toast(`Cave entrance: mossy facade, tunnel, ferns and vines (${c.tris.toLocaleString()} prop tris)`); },
+  ruin: () => { ui.pop = null; view.lodDist = 0; const c = buildRuinCourtyard(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.4, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 24; clearTrees(c.x, c.z); status(''); renderStats(); toast(`Ruin courtyard: dais, golden statue, arch, teal pool (${c.tris.toLocaleString()} prop tris)`); },
+  monsters: () => { ui.pop = null; view.lodDist = 0; const c = buildMonsterLineup(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 26; clearTrees(c.x, c.z); status(''); renderStats(); toast(`Monster lineup: sentinel, sporecap, screecher + golem boss (${c.tris.toLocaleString()} prop tris)`); },
+  tavern: () => { ui.pop = null; view.lodDist = 0; const c = buildTavern(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 26; clearTrees(c.x, c.z); status(''); renderStats(); toast(`Tavern: dragon-head fireplace, cauldron, curved bar (${c.tris.toLocaleString()} prop tris)`); },
+  floor2: () => { ui.pop = null; view.lodDist = 0; const c = buildFloor2Arena(world); view.dirty = true; view.decorDirty = true; view.setMarkers(world.markers, S.gen.markers); cam.t.set(c.x, 1.6, c.z); cam.yaw = 0; cam.pitch = 0.42; cam.dist = 26; clearTrees(c.x, c.z); status(''); renderStats(); toast(`Floor 2 arena: golem, battery artifact, gold, traps (${c.tris.toLocaleString()} prop tris)`); },
 };
 function addRoof(kind) {
   // Roof the largest connected structure only (not the whole world incl. parkour beams),
